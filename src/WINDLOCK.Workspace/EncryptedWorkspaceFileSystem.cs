@@ -1,4 +1,5 @@
 using System.IO;
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
@@ -24,6 +25,7 @@ internal sealed class EncryptedWorkspaceFileSystem : FileSystemBase
     private const int MaxIoRequest = 16 * 1024 * 1024;
     private const ulong VolumeLimit = (ulong)EncryptedWorkspaceStore.MaxFileLength;
     private readonly EncryptedWorkspaceStore _store;
+    private readonly ConcurrentDictionary<FileDescriptor, byte> _openFiles = new();
     private readonly byte[] _securityDescriptor;
     private readonly DateTime _volumeCreatedUtc = DateTime.UtcNow;
     private readonly uint _volumeSerial = (uint)RandomNumberGenerator.GetInt32(1, int.MaxValue);
@@ -78,6 +80,9 @@ internal sealed class EncryptedWorkspaceFileSystem : FileSystemBase
 
     public override void Unmounted(object host)
     {
+        foreach (FileDescriptor descriptor in _openFiles.Keys)
+            descriptor.Dispose();
+        _openFiles.Clear();
         _store.Flush();
     }
 
@@ -126,7 +131,9 @@ internal sealed class EncryptedWorkspaceFileSystem : FileSystemBase
             var handle = _store.CreateFile(path, (IoFileAttributes)fileAttributes);
             WorkspaceEntrySnapshot entry = handle.GetInfo();
             fileNode = entry.Id;
-            fileDesc = new FileDescriptor(path, handle);
+            var descriptor = new FileDescriptor(path, handle);
+            _openFiles.TryAdd(descriptor, 0);
+            fileDesc = descriptor;
             fileInfo = ToNativeInfo(entry);
         }
 
@@ -148,7 +155,7 @@ internal sealed class EncryptedWorkspaceFileSystem : FileSystemBase
         fileNode = entry.Id;
         fileDesc = entry.IsDirectory
             ? new DirectoryDescriptor(path)
-            : new FileDescriptor(path, _store.OpenFile(path));
+            : TrackFile(path, _store.OpenFile(path));
         fileInfo = ToNativeInfo(entry);
         normalizedName = fileName;
         return STATUS_SUCCESS;
@@ -190,7 +197,10 @@ internal sealed class EncryptedWorkspaceFileSystem : FileSystemBase
     public override void Close(object fileNode, object fileDesc)
     {
         if (fileDesc is FileDescriptor file)
+        {
+            _openFiles.TryRemove(file, out _);
             file.Dispose();
+        }
     }
 
     public override int Read(
@@ -434,6 +444,13 @@ internal sealed class EncryptedWorkspaceFileSystem : FileSystemBase
             : directory.Path + "/" + fileName);
         fileInfo = ToNativeInfo(_store.GetEntry(path));
         return STATUS_SUCCESS;
+    }
+
+    private FileDescriptor TrackFile(string path, EncryptedWorkspaceStore.WorkspaceFileHandle handle)
+    {
+        var descriptor = new FileDescriptor(path, handle);
+        _openFiles.TryAdd(descriptor, 0);
+        return descriptor;
     }
 
     private static NativeFileInfo ToNativeInfo(WorkspaceEntrySnapshot entry)
