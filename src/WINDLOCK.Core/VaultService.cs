@@ -64,6 +64,10 @@ public static class VaultService
                 destination.Flush(true);
             }
 
+            status?.Invoke("Authenticating the completed encrypted vault before publication…");
+            using (var check = new FileStream(temporaryPath, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024, FileOptions.SequentialScan))
+                ValidateVaultContent(check, password, status);
+
             if (File.Exists(output) || Directory.Exists(output))
                 throw new IOException("The destination appeared while WINDLOCK was working; no file was overwritten.");
             File.Move(temporaryPath, output, false);
@@ -153,6 +157,10 @@ public static class VaultService
                 encrypted.Complete();
                 destination.Flush(true);
             }
+
+            status?.Invoke("Authenticating the new password-rotated vault before publication…");
+            using (var check = new FileStream(temporaryPath, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024, FileOptions.SequentialScan))
+                ValidateVaultContent(check, newPassword, status);
 
             if (File.Exists(outputPath) || Directory.Exists(outputPath))
                 throw new IOException("The new-vault destination appeared while WINDLOCK was working; no file was overwritten.");
