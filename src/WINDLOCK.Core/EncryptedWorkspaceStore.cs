@@ -85,7 +85,7 @@ public sealed class EncryptedWorkspaceStore : IDisposable
                 Path = "",
                 IsDirectory = true,
                 Length = 0,
-                Attributes = (uint)(FileAttributes.Directory | FileAttributes.Normal),
+                Attributes = (uint)FileAttributes.Directory,
                 CreationUtcTicks = now.Ticks,
                 LastWriteUtcTicks = now.Ticks,
                 WrappedFileKey = ""
@@ -170,7 +170,7 @@ public sealed class EncryptedWorkspaceStore : IDisposable
                 Path = normalized,
                 IsDirectory = false,
                 Length = 0,
-                Attributes = (uint)((attributes & AllowedFileAttributes) | FileAttributes.Archive),
+                Attributes = (uint)NormalizeAttributes(attributes | FileAttributes.Archive, false),
                 CreationUtcTicks = now.Ticks,
                 LastWriteUtcTicks = now.Ticks,
                 WrappedFileKey = Convert.ToBase64String(wrappedKey)
@@ -214,7 +214,7 @@ public sealed class EncryptedWorkspaceStore : IDisposable
                 Path = normalized,
                 IsDirectory = true,
                 Length = 0,
-                Attributes = (uint)((attributes & AllowedDirectoryAttributes) | FileAttributes.Directory),
+                Attributes = (uint)NormalizeAttributes(attributes | FileAttributes.Directory, true),
                 CreationUtcTicks = now.Ticks,
                 LastWriteUtcTicks = now.Ticks,
                 WrappedFileKey = ""
@@ -374,39 +374,50 @@ public sealed class EncryptedWorkspaceStore : IDisposable
                             (entry.IsDirectory && e.Path.StartsWith(oldNormalized + "/", StringComparison.OrdinalIgnoreCase)))
                 .ToArray();
 
-            var replacements = new Dictionary<EntryRecord, string>();
-            foreach (EntryRecord item in moving)
+            if (entry.IsDirectory && newNormalized.StartsWith(oldNormalized + "/", StringComparison.OrdinalIgnoreCase))
+                throw new IOException("A directory cannot be moved inside itself.");
+
+            var originalPaths = moving.ToDictionary(item => item, item => item.Path);
+            var replacements = moving.ToDictionary(item => item, item => newNormalized + item.Path[oldNormalized.Length..]);
+            var replaced = new Dictionary<string, EntryRecord>(StringComparer.OrdinalIgnoreCase);
+
+            foreach ((EntryRecord item, string newItemPath) in replacements)
             {
-                string newItemPath = newNormalized + item.Path[oldNormalized.Length..];
                 if (_entries.TryGetValue(newItemPath, out EntryRecord? existing) && !moving.Contains(existing))
                 {
                     if (!replaceIfExists) throw new IOException("Rename destination already exists.");
                     if (existing.IsDirectory && _entries.Values.Any(e => e.Path.StartsWith(existing.Path + "/", StringComparison.OrdinalIgnoreCase)))
                         throw new IOException("Cannot replace a non-empty destination directory.");
-                    RemoveEntryInMemory(existing);
-                    if (!existing.IsDirectory) TryDeleteDirectory(GetObjectDirectory(existing.Id));
+                    replaced.TryAdd(existing.Path, existing);
                 }
-                replacements.Add(item, newItemPath);
             }
 
             foreach (EntryRecord item in moving) _entries.Remove(item.Path);
-            foreach ((EntryRecord item, string path) in replacements)
+            foreach (EntryRecord item in replaced.Values) RemoveEntryInMemory(item);
+            foreach ((EntryRecord item, string newItemPath) in replacements)
             {
-                item.Path = path;
-                _entries.Add(path, item);
+                item.Path = newItemPath;
+                _entries.Add(newItemPath, item);
             }
 
-            try { PersistManifest(); }
+            try
+            {
+                PersistManifest();
+            }
             catch
             {
                 foreach (EntryRecord item in moving) _entries.Remove(item.Path);
-                foreach ((EntryRecord item, string path) in replacements)
+                foreach ((EntryRecord item, string oldItemPath) in originalPaths)
                 {
-                    item.Path = path == newNormalized + item.Path[oldNormalized.Length..] ? oldNormalized + item.Path[newNormalized.Length..] : item.Path;
-                    _entries[item.Path] = item;
+                    item.Path = oldItemPath;
+                    _entries.Add(oldItemPath, item);
                 }
+                foreach (EntryRecord item in replaced.Values) AddEntry(item);
                 throw;
             }
+
+            foreach (EntryRecord item in replaced.Values.Where(e => !e.IsDirectory))
+                TryDeleteDirectory(GetObjectDirectory(item.Id));
         }
     }
 
@@ -441,9 +452,7 @@ public sealed class EncryptedWorkspaceStore : IDisposable
 
             if (attributes != (FileAttributes)(-1))
             {
-                FileAttributes filtered = attributes & (entry.IsDirectory ? AllowedDirectoryAttributes : AllowedFileAttributes);
-                if (entry.IsDirectory) filtered |= FileAttributes.Directory;
-                entry.Attributes = (uint)filtered;
+                entry.Attributes = (uint)NormalizeAttributes(attributes, entry.IsDirectory);
             }
             if (creationUtc.HasValue) entry.CreationUtcTicks = creationUtc.Value.ToUniversalTime().Ticks;
             if (lastWriteUtc.HasValue) entry.LastWriteUtcTicks = lastWriteUtc.Value.ToUniversalTime().Ticks;
@@ -777,7 +786,7 @@ public sealed class EncryptedWorkspaceStore : IDisposable
         }
     }
 
-    private string BuildManifestAad() => $"WINDLOCK-WORKSPACE-MANIFEST|{FormatVersion}|{_workspaceId:N}";
+    private byte[] BuildManifestAad() => StrictUtf8.GetBytes($"WINDLOCK-WORKSPACE-MANIFEST|{FormatVersion}|{_workspaceId:N}");
     private byte[] BuildFileKeyAad(Guid fileId) => StrictUtf8.GetBytes($"WINDLOCK-WORKSPACE-FILEKEY|{FormatVersion}|{_workspaceId:N}|{fileId:N}");
     private byte[] BuildBlockAad(Guid fileId, long blockIndex) => StrictUtf8.GetBytes($"WINDLOCK-WORKSPACE-BLOCK|{FormatVersion}|{_workspaceId:N}|{fileId:N}|{blockIndex}");
 
@@ -818,6 +827,20 @@ public sealed class EncryptedWorkspaceStore : IDisposable
         new(entry.Id, entry.Path, entry.IsDirectory, entry.Length, (FileAttributes)entry.Attributes,
             new DateTime(entry.CreationUtcTicks, DateTimeKind.Utc),
             new DateTime(entry.LastWriteUtcTicks, DateTimeKind.Utc));
+
+    private static FileAttributes NormalizeAttributes(FileAttributes attributes, bool isDirectory)
+    {
+        FileAttributes allowed = attributes & (isDirectory ? AllowedDirectoryAttributes : AllowedFileAttributes);
+        if (isDirectory) allowed |= FileAttributes.Directory;
+        else allowed &= ~FileAttributes.Directory;
+
+        if ((allowed & ~FileAttributes.Normal) != 0)
+            allowed &= ~FileAttributes.Normal;
+        else if (!isDirectory)
+            allowed = FileAttributes.Normal;
+
+        return allowed;
+    }
 
     private static readonly FileAttributes AllowedFileAttributes =
         FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.System | FileAttributes.Archive | FileAttributes.Normal;
