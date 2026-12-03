@@ -19,7 +19,8 @@ Protect the confidentiality and integrity of files after they have been serializ
 | Plaintext to vault | AES-256-GCM, independent authenticated chunks, sequence-bound nonces and authenticated terminal record |
 | Vault input to restore paths | Strict UTF-8, relative-path validation, traversal/device-name/alternate-stream/invalid-character rejection, entry and size limits |
 | Untrusted/corrupt vault to disk | Entire vault is authenticated and parsed before a staging directory is created; extraction is performed a second time |
-| Password rotation | Re-encrypts into a distinct output file; never overwrites original vault |
+| Password rotation | Re-encrypts into a distinct output file, authenticates the completed temporary vault before publication, and never overwrites the original vault |
+| Vault publication | Completed temporary vault is reopened and fully authenticated before it is moved to the final path |
 | Temporary files | Temporary vaults contain encrypted data only and are best-effort deleted on failure |
 | Application privacy | No product telemetry, account, cloud upload, or network requirement in the app |
 
