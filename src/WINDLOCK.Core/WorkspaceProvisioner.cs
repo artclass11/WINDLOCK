@@ -69,7 +69,7 @@ public static class WorkspaceProvisioner
     /// both TPM and recovery paths before it replaces the previous envelope.
     /// </summary>
     [SupportedOSPlatform("windows")]
-    public static void RebindTpmFromRecoveryPassword(string workspacePath, string recoveryPassword)
+    public static bool RebindTpmFromRecoveryPassword(string workspacePath, string recoveryPassword)
     {
         WorkspaceKeyEnvelope current = ReadEnvelope(workspacePath);
         byte[] workspaceKey = current.UnlockWithRecoveryPassword(recoveryPassword);
@@ -95,7 +95,7 @@ public static class WorkspaceProvisioner
                 {
                     if (!CryptographicOperations.FixedTimeEquals(workspaceKey, currentTpmKey))
                         throw new CryptographicException("The existing TPM binding decrypted a different workspace key. Refusing to replace it.");
-                    return;
+                    return false;
                 }
                 finally
                 {
@@ -165,6 +165,7 @@ public static class WorkspaceProvisioner
         {
             CryptographicOperations.ZeroMemory(workspaceKey);
         }
+        return true;
     }
 
     public static EncryptedWorkspaceStore OpenWithRecoveryPassword(string workspacePath, string recoveryPassword)
