@@ -83,17 +83,21 @@ public static class WorkspaceProvisioner
             try
             {
                 currentTpmKey = current.UnlockWithTpm();
-                if (!CryptographicOperations.FixedTimeEquals(workspaceKey, currentTpmKey))
-                    throw new CryptographicException("The existing TPM binding decrypted a different workspace key. Refusing to replace it.");
-                return;
             }
             catch (CryptographicException)
             {
                 // Recovery unlock has already succeeded. Re-enrol a new device-bound key below.
             }
-            finally
+
+            if (currentTpmKey is not null)
             {
-                if (currentTpmKey is not null)
+                try
+                {
+                    if (!CryptographicOperations.FixedTimeEquals(workspaceKey, currentTpmKey))
+                        throw new CryptographicException("The existing TPM binding decrypted a different workspace key. Refusing to replace it.");
+                    return;
+                }
+                finally
                 {
                     CryptographicOperations.ZeroMemory(currentTpmKey);
                     currentTpmKey = null;
