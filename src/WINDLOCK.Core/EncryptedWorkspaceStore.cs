@@ -976,7 +976,7 @@ public sealed class EncryptedWorkspaceStore : IDisposable
             FileKey = fileKey;
         }
 
-        public WorkspaceEntrySnapshot GetInfo() => Store.GetEntry(EntryId);
+        public WorkspaceEntrySnapshot GetInfo() => Store.GetEntryById(EntryId);
 
         public void Dispose()
         {
