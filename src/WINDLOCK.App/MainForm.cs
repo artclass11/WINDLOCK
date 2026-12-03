@@ -13,7 +13,7 @@ internal sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "WINDLOCK — Private File Vault";
+        Text = "WINDLOCK 0.2.0 — Private File Vault";
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(760, 620);
         Size = new Size(900, 700);
