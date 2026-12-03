@@ -102,6 +102,7 @@ public static class VaultService
             }
 
             string finalPath = CreateFinalRestorePath(destination);
+            File.SetAttributes(stagingRoot, FileAttributes.Directory);
             Directory.Move(stagingRoot, finalPath);
             status?.Invoke("Vault authenticated and restored.");
             return finalPath;
