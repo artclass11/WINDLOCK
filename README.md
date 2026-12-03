@@ -34,12 +34,13 @@ The app cannot protect files that remain outside the vault, defend against malwa
 Requirements: Windows 10/11 and the .NET 10 SDK.
 
 ```powershell
-dotnet build src/WINDLOCK.App/WINDLOCK.App.csproj -c Release
+dotnet build src/WINDLOCK.App/WINDLOCK.App.csproj -c Release -warnaserror
 dotnet run --project tests/WINDLOCK.Tests/WINDLOCK.Tests.csproj -c Release
 dotnet publish src/WINDLOCK.App/WINDLOCK.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish/win-x64
+dotnet publish src/WINDLOCK.App/WINDLOCK.App.csproj -c Release -r win-arm64 --self-contained true -p:PublishSingleFile=true -o publish/win-arm64
 ```
 
-GitHub Actions builds and tests on Windows, checks for vulnerable NuGet dependencies, and publishes self-contained Windows x64 and ARM64 executables as workflow artifacts.
+GitHub Actions builds and tests on Windows, checks for vulnerable NuGet dependencies, and publishes self-contained Windows x64 and ARM64 executables as workflow artifacts, each with a SHA-256 checksum manifest.
 
 ## Use
 
