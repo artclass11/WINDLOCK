@@ -23,18 +23,33 @@ public sealed class MountedWorkspace : IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(mountPoint);
         _store = store;
         _fileSystem = new EncryptedWorkspaceFileSystem(store);
-        _host = new FileSystemHost(_fileSystem)
+        try
         {
-            Prefix = ""
-        };
+            _host = new FileSystemHost(_fileSystem)
+            {
+                Prefix = ""
+            };
+        }
+        catch (DllNotFoundException ex)
+        {
+            throw new InvalidOperationException(
+                "WINDLOCK's mounted workspace requires the separately installed WinFsp runtime and signed driver. Install WinFsp from its official Windows installer, restart WINDLOCK, and try again. WINDLOCK does not download or silently install system drivers.",
+                ex);
+        }
+        catch (EntryPointNotFoundException ex)
+        {
+            throw new InvalidOperationException(
+                "The installed WinFsp runtime is incompatible with the WINDLOCK workspace component. Install a supported WinFsp release and retry.",
+                ex);
+        }
 
         int result = _host.Mount(mountPoint, null, false, 0);
         if (result < 0)
         {
             _host.Dispose();
-            throw new IOException($"WinFsp could not mount the workspace at {mountPoint} (NTSTATUS 0x{result:X8}). Ensure the WinFsp runtime is installed and the mount point is available.");
+            throw new IOException($"WinFsp could not mount the workspace at {mountPoint} (NTSTATUS 0x{result:X8}). Ensure the WinFsp driver is installed and the mount point is available.");
         }
-        MountPoint = _host.MountPoint();
+        MountPoint = _host.MountPoint() ?? throw new IOException("WinFsp did not return an active mount point.");
     }
 
     public void Dispose()
