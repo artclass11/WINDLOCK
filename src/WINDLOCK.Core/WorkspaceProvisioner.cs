@@ -63,6 +63,106 @@ public static class WorkspaceProvisioner
         finally { CryptographicOperations.ZeroMemory(key); }
     }
 
+    /// <summary>
+    /// Rebinds a workspace to the TPM on this Windows device after recovery-password unlock.
+    /// The current recovery password is retained. The new TPM envelope is verified through
+    /// both TPM and recovery paths before it replaces the previous envelope.
+    /// </summary>
+    [SupportedOSPlatform("windows")]
+    public static void RebindTpmFromRecoveryPassword(string workspacePath, string recoveryPassword)
+    {
+        WorkspaceKeyEnvelope current = ReadEnvelope(workspacePath);
+        byte[] workspaceKey = current.UnlockWithRecoveryPassword(recoveryPassword);
+        byte[]? currentTpmKey = null;
+        WorkspaceKeyEnvelope? replacement = null;
+        bool replacementPublished = false;
+
+        try
+        {
+            // If this device already has the matching TPM binding, there is nothing to rotate.
+            try
+            {
+                currentTpmKey = current.UnlockWithTpm();
+                if (!CryptographicOperations.FixedTimeEquals(workspaceKey, currentTpmKey))
+                    throw new CryptographicException("The existing TPM binding decrypted a different workspace key. Refusing to replace it.");
+                return;
+            }
+            catch (CryptographicException)
+            {
+                // Recovery unlock has already succeeded. Re-enrol a new device-bound key below.
+            }
+            finally
+            {
+                if (currentTpmKey is not null)
+                {
+                    CryptographicOperations.ZeroMemory(currentTpmKey);
+                    currentTpmKey = null;
+                }
+            }
+
+            // Remove an obsolete same-name key only after the recovery key has authenticated.
+            // If it is absent on a replacement PC, Delete is a safe no-op.
+            current.DeleteTpmBinding();
+
+            replacement = WorkspaceKeyEnvelope.Create(
+                Guid.ParseExact(current.WorkspaceId, "N"),
+                workspaceKey,
+                recoveryPassword);
+
+            byte[] tpmCheck = replacement.UnlockWithTpm();
+            byte[] recoveryCheck = replacement.UnlockWithRecoveryPassword(recoveryPassword);
+            try
+            {
+                if (!CryptographicOperations.FixedTimeEquals(workspaceKey, tpmCheck) ||
+                    !CryptographicOperations.FixedTimeEquals(workspaceKey, recoveryCheck))
+                    throw new CryptographicException("New TPM/recovery key envelope verification failed.");
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(tpmCheck);
+                CryptographicOperations.ZeroMemory(recoveryCheck);
+            }
+
+            byte[] json = replacement.ToJson();
+            try
+            {
+                string root = Path.GetFullPath(workspacePath);
+                string target = Path.Combine(root, KeyEnvelopeFileName);
+                string temp = target + ".tmp-" + Guid.NewGuid().ToString("N");
+                try
+                {
+                    using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+                    {
+                        stream.Write(json);
+                        stream.Flush(true);
+                    }
+                    File.Move(temp, target, true);
+                    replacementPublished = true;
+                }
+                finally
+                {
+                    try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+                }
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(json);
+            }
+        }
+        catch
+        {
+            if (!replacementPublished && replacement is not null)
+            {
+                try { replacement.DeleteTpmBinding(); } catch { }
+            }
+            throw;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(workspaceKey);
+        }
+    }
+
     public static EncryptedWorkspaceStore OpenWithRecoveryPassword(string workspacePath, string recoveryPassword)
     {
         WorkspaceKeyEnvelope envelope = ReadEnvelope(workspacePath);
