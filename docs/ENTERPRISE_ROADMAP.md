@@ -12,6 +12,10 @@ This roadmap deliberately separates shipped controls from capabilities that requ
 - Non-destructive password rotation by creating a separately encrypted vault.
 - Strict path validation, reparse-point rejection, bounded entries/data, regression tests, Windows x64/ARM64 build pipeline, vulnerability scanning and CodeQL workflow.
 
+## In-progress foundation
+
+- TPM key-envelope groundwork on the experimental branch: random 256-bit DEK wrapped by a non-exportable per-workspace key in the Microsoft Platform Crypto Provider, plus independent recovery-passphrase wrapping. Windows TPM readiness self-test is exposed in the desktop app. This is not yet a mounted filesystem or complete workspace manager.
+
 ## Next security milestones
 
 1. Independent cryptographic and application security review; remediation tracked as release blockers.
