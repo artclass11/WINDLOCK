@@ -201,7 +201,7 @@ public static class VaultService
     private static IEnumerable<SourceEntry> WalkDirectory(string directory, string relative)
     {
         string[] children = Directory.GetFileSystemEntries(directory)
-            .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(path => Path.GetFileName(path), StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
         foreach (string child in children)
@@ -402,14 +402,15 @@ public static class VaultService
     private static string CreateUniqueRestoreDirectory(string parent)
     {
         string stem = "WINDLOCK-Restored-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
-        for (int i = 0; i < 1000; i++)
+        for (int i = 0; i < 20; i++)
         {
-            string name = i == 0 ? stem : stem + "-" + i.ToString("D3");
-            string candidate = Path.Combine(parent, name);
-            try { Directory.CreateDirectory(candidate); return candidate; }
-            catch (IOException) when (Directory.Exists(candidate)) { }
+            // A random suffix prevents two restores in the same second from reusing a previous output folder.
+            string candidate = Path.Combine(parent, stem + "-" + Guid.NewGuid().ToString("N"));
+            if (File.Exists(candidate) || Directory.Exists(candidate)) continue;
+            Directory.CreateDirectory(candidate);
+            return candidate;
         }
-        throw new IOException("Could not create a unique restore directory.");
+        throw new IOException("Could not create a new, unused restore directory.");
     }
 
     private static string FormatBytes(long bytes) => bytes < 1024 * 1024
@@ -440,7 +441,7 @@ internal static class SafeArchivePath
             throw new InvalidDataException("The vault contains an unsafe path.");
 
         string[] parts = path.Split('/');
-        if (parts.Any(p => p.Length == 0 || p is "." or ".." || p.EndsWith(' ') || p.EndsWith('.')))
+        if (parts.Any(p => p.Length == 0 || p is "." or ".." || p.EndsWith(' ') || p.EndsWith('.') || p.Any(char.IsControl)))
             throw new InvalidDataException("The vault contains an unsafe path component.");
 
         foreach (string part in parts)
