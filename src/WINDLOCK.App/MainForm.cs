@@ -7,6 +7,7 @@ internal sealed class MainForm : Form
     private readonly ListBox _sources = new() { Dock = DockStyle.Fill, IntegralHeight = false };
     private readonly TextBox _password = new() { UseSystemPasswordChar = true, Width = 310, MaxLength = 1024 };
     private readonly TextBox _confirm = new() { UseSystemPasswordChar = true, Width = 310, MaxLength = 1024 };
+    private readonly TextBox _newPassword = new() { UseSystemPasswordChar = true, Width = 310, MaxLength = 1024 };
     private readonly Label _status = new() { AutoSize = true, Text = "Ready. Your files stay on this PC." };
     private readonly List<Button> _actionButtons = new();
 
@@ -88,21 +89,23 @@ internal sealed class MainForm : Form
             Dock = DockStyle.Top,
             AutoSize = true,
             ColumnCount = 2,
-            RowCount = 3
+            RowCount = 4
         };
-        securityTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
+        securityTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 170));
         securityTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        securityTable.Controls.Add(new Label { Text = "Password", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 0);
+        securityTable.Controls.Add(new Label { Text = "Password / current", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 0);
         securityTable.Controls.Add(_password, 1, 0);
-        securityTable.Controls.Add(new Label { Text = "Confirm password", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 1);
+        securityTable.Controls.Add(new Label { Text = "Confirm / new password", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 1);
         securityTable.Controls.Add(_confirm, 1, 1);
+        securityTable.Controls.Add(new Label { Text = "Confirm new password", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 2);
+        securityTable.Controls.Add(_newPassword, 1, 2);
         securityTable.Controls.Add(new Label
         {
-            Text = "Use at least 12 characters. WINDLOCK never stores or recovers this password.",
+            Text = "Use at least 12 characters. Passwords are never saved or recoverable by WINDLOCK.",
             AutoSize = true,
             ForeColor = Color.FromArgb(100, 103, 100),
             Padding = new Padding(0, 7, 0, 0)
-        }, 1, 2);
+        }, 1, 3);
         securityGroup.Controls.Add(securityTable);
         root.Controls.Add(securityGroup, 0, 3);
 
@@ -118,6 +121,7 @@ internal sealed class MainForm : Form
         actions.Controls.Add(CreateButton("Create encrypted vault", OnCreateVault, primary: true));
         actions.Controls.Add(CreateButton("Verify vault", OnVerifyVault, secondary: true));
         actions.Controls.Add(CreateButton("Restore vault", OnRestoreVault, secondary: true));
+        actions.Controls.Add(CreateButton("Rotate password → new vault", OnReKeyVault, secondary: true));
         bottom.Controls.Add(actions, 0, 0);
         bottom.Controls.Add(_status, 0, 1);
         bottom.Controls.Add(new Label
@@ -131,7 +135,8 @@ internal sealed class MainForm : Form
 
         ToolTip tip = new();
         tip.SetToolTip(_password, "Your password derives the encryption key. It is never saved by WINDLOCK.");
-        tip.SetToolTip(_confirm, "Re-enter the password to avoid a typing mistake.");
+        tip.SetToolTip(_confirm, "For Create: confirm the new vault password. For Rotate: enter the new password.");
+        tip.SetToolTip(_newPassword, "Only used to confirm the new password during vault rotation.");
     }
 
     private Button CreateButton(string text, EventHandler handler, bool primary = false, bool secondary = false)
@@ -215,6 +220,7 @@ internal sealed class MainForm : Form
         bool success = await RunBusy(report => Task.Run(() => VaultService.CreateVault(sources, dialog.FileName, password, report)));
         _password.Clear();
         _confirm.Clear();
+        _newPassword.Clear();
         if (success)
             MessageBox.Show(this, "Your encrypted vault has been created. The original files were left unchanged. Use Verify vault before relying on the new vault.", "WINDLOCK", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
@@ -232,6 +238,8 @@ internal sealed class MainForm : Form
 
         bool success = await RunBusy(report => Task.Run(() => VaultService.VerifyVault(dialog.FileName, password, report)));
         _password.Clear();
+        _confirm.Clear();
+        _newPassword.Clear();
         if (success)
             MessageBox.Show(this, "The password is correct and all encrypted chunks and vault entries passed authentication. Nothing was extracted.", "WINDLOCK", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
@@ -254,8 +262,56 @@ internal sealed class MainForm : Form
         string? restored = null;
         bool success = await RunBusy(report => Task.Run(() => restored = VaultService.RestoreVault(open.FileName, password, folder.SelectedPath, report)));
         _password.Clear();
+        _confirm.Clear();
+        _newPassword.Clear();
         if (success && restored is not null)
             MessageBox.Show(this, "Files restored to:\n" + restored + "\n\nExisting files were not overwritten.", "WINDLOCK", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    private async void OnReKeyVault(object? sender, EventArgs e)
+    {
+        string currentPassword = _password.Text;
+        string newPassword = _confirm.Text;
+        string newPasswordConfirmation = _newPassword.Text;
+
+        if (currentPassword.Length < 12 || newPassword.Length < 12 ||
+            !string.Equals(newPassword, newPasswordConfirmation, StringComparison.Ordinal))
+        {
+            MessageBox.Show(this, "Enter the current password, a new password of at least 12 characters, and confirm the new password exactly.", "WINDLOCK", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        using var open = new OpenFileDialog
+        {
+            Title = "Select the existing vault",
+            Filter = "WINDLOCK vault (*.wlk)|*.wlk|All files (*.*)|*.*",
+            CheckFileExists = true
+        };
+        if (open.ShowDialog(this) != DialogResult.OK) return;
+
+        using var save = new SaveFileDialog
+        {
+            Title = "Save the newly encrypted vault",
+            Filter = "WINDLOCK vault (*.wlk)|*.wlk",
+            DefaultExt = "wlk",
+            AddExtension = true,
+            FileName = Path.GetFileNameWithoutExtension(open.FileName) + "-rotated.wlk",
+            OverwritePrompt = false
+        };
+        if (save.ShowDialog(this) != DialogResult.OK) return;
+
+        bool success = await RunBusy(report => Task.Run(() =>
+            VaultService.ReKeyVault(open.FileName, currentPassword, newPassword, save.FileName, report)));
+        _password.Clear();
+        _confirm.Clear();
+        _newPassword.Clear();
+
+        if (success)
+            MessageBox.Show(this,
+                "A new vault protected by the new password has been created. The original vault remains unchanged. Verify the new vault before retiring the old copy.",
+                "WINDLOCK — Password rotation complete",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
     }
 
     private async Task<bool> RunBusy(Func<Action<string>, Task> operation)
@@ -291,6 +347,7 @@ internal sealed class MainForm : Form
         _sources.Enabled = !busy;
         _password.Enabled = !busy;
         _confirm.Enabled = !busy;
+        _newPassword.Enabled = !busy;
         UseWaitCursor = busy;
         if (busy) _status.Text = "Working locally…";
     }
