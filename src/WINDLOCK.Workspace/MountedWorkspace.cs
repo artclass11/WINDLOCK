@@ -12,6 +12,7 @@ public sealed class MountedWorkspace : IDisposable
 {
     private readonly FileSystemHost _host;
     private readonly EncryptedWorkspaceFileSystem _fileSystem;
+    private readonly Windlock.Core.EncryptedWorkspaceStore _store;
     private bool _disposed;
 
     public string MountPoint { get; }
@@ -20,6 +21,7 @@ public sealed class MountedWorkspace : IDisposable
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentException.ThrowIfNullOrWhiteSpace(mountPoint);
+        _store = store;
         _fileSystem = new EncryptedWorkspaceFileSystem(store);
         _host = new FileSystemHost(_fileSystem)
         {
