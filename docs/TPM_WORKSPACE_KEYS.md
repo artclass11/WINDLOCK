@@ -34,4 +34,4 @@ WinFsp is open source and documents GPLv3 with a special exception for Free/Libr
 
 ## Current implementation boundary
 
-This repository change adds the TPM-backed wrapping and recovery-envelope primitives with tests for the password-recovery path. It does not yet expose a mount command, a writable virtual drive, an installer, or a TPM-only unlock UI.
+This branch adds TPM-backed wrapping and recovery-envelope primitives with regression tests for the password-recovery path. The Windows application also exposes a manual TPM readiness self-test. It does not yet expose a mount command, a writable virtual drive, an installer, or a TPM-only unlock UI.
