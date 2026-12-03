@@ -53,6 +53,18 @@ jobs:
       - name: Publish self-contained Windows ARM64 app
         run: dotnet publish src/WINDLOCK.App/WINDLOCK.App.csproj --configuration Release --runtime win-arm64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true --output artifacts/win-arm64
 
+      - name: Generate x64 checksum manifest
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash artifacts/win-x64/WINDLOCK.exe -Algorithm SHA256).Hash
+          "$hash  WINDLOCK.exe" | Set-Content artifacts/win-x64/SHA256SUMS.txt -Encoding ascii
+
+      - name: Generate ARM64 checksum manifest
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash artifacts/win-arm64/WINDLOCK.exe -Algorithm SHA256).Hash
+          "$hash  WINDLOCK.exe" | Set-Content artifacts/win-arm64/SHA256SUMS.txt -Encoding ascii
+
       - name: Upload Windows x64 build
         uses: actions/upload-artifact@v6
         with:
