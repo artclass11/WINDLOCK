@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using System.Security.Cryptography;
 
 namespace Windlock.Core;
@@ -7,6 +8,7 @@ public static class WorkspaceProvisioner
 {
     private const string KeyEnvelopeFileName = "workspace.key.json";
 
+    [SupportedOSPlatform("windows")]
     public static void CreateWithTpm(string workspacePath, string recoveryPassword)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workspacePath);
@@ -52,6 +54,7 @@ public static class WorkspaceProvisioner
         }
     }
 
+    [SupportedOSPlatform("windows")]
     public static EncryptedWorkspaceStore OpenWithTpm(string workspacePath)
     {
         WorkspaceKeyEnvelope envelope = ReadEnvelope(workspacePath);
