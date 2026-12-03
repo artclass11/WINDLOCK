@@ -19,6 +19,8 @@ internal static class Program
             ("reject incorrect recovery passwords and modified envelopes", WorkspaceRecoveryRejectsTampering),
             ("store workspace files in encrypted random-access blocks", WorkspaceStoreRoundTrip),
             ("detect missing encrypted workspace blocks", WorkspaceStoreDetectsMissingBlock),
+            ("reject modified encrypted workspace block ciphertext", WorkspaceStoreDetectsTamperedBlock),
+            ("reject a modified encrypted workspace manifest", WorkspaceStoreDetectsTamperedManifest),
             ("open a workspace using the independent recovery envelope", WorkspaceProvisionerRecoveryOpen)
         ];
 
@@ -455,6 +457,81 @@ internal static class Program
                 byte[] readBuffer = new byte[32];
                 AssertThrows<InvalidDataException>(() => reopened.Read(fileHandle, EncryptedWorkspaceStore.BlockSize, readBuffer));
                 CryptographicOperations.ZeroMemory(readBuffer);
+            }
+            finally { CryptographicOperations.ZeroMemory(key); }
+        });
+    }
+
+    private static void WorkspaceStoreDetectsTamperedBlock()
+    {
+        WithTempDirectory(root =>
+        {
+            string workspacePath = Path.Combine(root, "tampered-block-workspace");
+            Guid workspaceId = Guid.NewGuid();
+            byte[] key = RandomNumberGenerator.GetBytes(EncryptedWorkspaceStore.DataEncryptionKeyLength);
+            Guid fileId;
+
+            try
+            {
+                using (EncryptedWorkspaceStore store = EncryptedWorkspaceStore.Create(workspacePath, workspaceId, key))
+                using (EncryptedWorkspaceStore.WorkspaceFileHandle file = store.CreateFile("tamper.bin"))
+                {
+                    byte[] data = RandomNumberGenerator.GetBytes(128);
+                    try { Assert(store.Write(file, 0, data) == data.Length, "Tamper-test data was not fully written."); }
+                    finally { CryptographicOperations.ZeroMemory(data); }
+                    fileId = file.GetInfo().Id;
+                }
+
+                string blockPath = Path.Combine(workspacePath, "objects", fileId.ToString("N"), "0000000000000000.blk");
+                byte[] record = File.ReadAllBytes(blockPath);
+                try
+                {
+                    Assert(record.Length > 16, "Encrypted block record is unexpectedly short.");
+                    record[16] ^= 0x01; // First ciphertext byte; keep the record structure intact.
+                    File.WriteAllBytes(blockPath, record);
+                }
+                finally { CryptographicOperations.ZeroMemory(record); }
+
+                using EncryptedWorkspaceStore reopened = EncryptedWorkspaceStore.Open(workspacePath, workspaceId, key);
+                using EncryptedWorkspaceStore.WorkspaceFileHandle reopenedFile = reopened.OpenFile("tamper.bin");
+                byte[] readBuffer = new byte[1];
+                try
+                {
+                    AssertThrows<CryptographicException>(() => reopened.Read(reopenedFile, 0, readBuffer));
+                }
+                finally { CryptographicOperations.ZeroMemory(readBuffer); }
+            }
+            finally { CryptographicOperations.ZeroMemory(key); }
+        });
+    }
+
+    private static void WorkspaceStoreDetectsTamperedManifest()
+    {
+        WithTempDirectory(root =>
+        {
+            string workspacePath = Path.Combine(root, "tampered-manifest-workspace");
+            Guid workspaceId = Guid.NewGuid();
+            byte[] key = RandomNumberGenerator.GetBytes(EncryptedWorkspaceStore.DataEncryptionKeyLength);
+
+            try
+            {
+                using (EncryptedWorkspaceStore store = EncryptedWorkspaceStore.Create(workspacePath, workspaceId, key))
+                    store.CreateDirectory("private");
+
+                string manifestPath = Path.Combine(workspacePath, "manifest.wlm");
+                byte[] manifest = File.ReadAllBytes(manifestPath);
+                try
+                {
+                    Assert(manifest.Length > 24, "Encrypted workspace manifest is unexpectedly short.");
+                    manifest[24] ^= 0x01; // First encrypted payload byte after the authenticated header.
+                    File.WriteAllBytes(manifestPath, manifest);
+                }
+                finally { CryptographicOperations.ZeroMemory(manifest); }
+
+                AssertThrows<CryptographicException>(() =>
+                {
+                    using EncryptedWorkspaceStore ignored = EncryptedWorkspaceStore.Open(workspacePath, workspaceId, key);
+                });
             }
             finally { CryptographicOperations.ZeroMemory(key); }
         });
