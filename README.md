@@ -67,3 +67,8 @@ MIT. See [LICENSE](LICENSE).
 ## Enterprise hardening status
 
 WINDLOCK is an open-source local vault application, not yet a centrally managed enterprise endpoint product. It does not currently provide transparent mounted drives, Active Directory/Entra policy, multi-user key escrow, Windows Hello/TPM-backed unlock, installer signing, tamper-proof central audit, or compliance certification. See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md), [docs/SECURITY_TESTS.md](docs/SECURITY_TESTS.md), [docs/OPERATIONS.md](docs/OPERATIONS.md), and [docs/ENTERPRISE_ROADMAP.md](docs/ENTERPRISE_ROADMAP.md). Releases are not code-signed unless a release explicitly says otherwise. The first public version has not undergone an independent penetration test or cryptographic audit.
+
+
+## TPM workspace foundation
+
+The experimental branch `enterprise/tpm-workspace-foundation` adds a TPM readiness check and versioned TPM + recovery-password key envelope primitives for the future mounted workspace. The normal .wlk archive remains password-based. The TPM workspace foundation is not yet a mounted drive and should not be used as the sole copy of critical data until the encrypted backing store and mount provider are implemented and tested.
