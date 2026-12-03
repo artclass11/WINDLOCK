@@ -199,8 +199,9 @@ internal static class Program
         {
             string source = Path.Combine(root, "file.txt");
             File.WriteAllText(source, "x");
-            AssertThrows<ArgumentException>(() => VaultService.CreateVault([source], Path.Combine(root, "weak.wlk"), "short"));
-            Assert(!File.Exists(Path.Combine(root, "weak.wlk")), "A vault was created with a weak password.");
+            string weakPassword = new string('P', VaultService.MinimumPasswordLength - 1);
+            AssertThrows<ArgumentException>(() => VaultService.CreateVault([source], Path.Combine(root, "weak.wlk"), weakPassword));
+            Assert(!File.Exists(Path.Combine(root, "weak.wlk")), "A vault was created with a password below the minimum length.");
         });
     }
 
