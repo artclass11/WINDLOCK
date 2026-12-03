@@ -12,6 +12,7 @@ internal static class Program
             ("detect modified encrypted data", DetectTampering),
             ("reject late corruption before writing plaintext", RejectLateTamperBeforeRestore),
             ("reject truncated vaults before writing plaintext", RejectTruncatedVault),
+            ("rotate password without replacing the original vault", ReKeyVault),
             ("reject traversal and Windows device paths", RejectUnsafePaths),
             ("reject weak passwords", RejectWeakPassword)
         ];
@@ -149,6 +150,34 @@ internal static class Program
             AssertThrows<EndOfStreamException>(() => VaultService.RestoreVault(vault, password, destination));
             Assert(!Directory.EnumerateFileSystemEntries(destination).Any(),
                 "Restore created output from a truncated vault.");
+        });
+    }
+
+    private static void ReKeyVault()
+    {
+        WithTempDirectory(root =>
+        {
+            string source = Path.Combine(root, "rotation-secret.txt");
+            File.WriteAllText(source, "Password rotation must preserve encrypted content.", System.Text.Encoding.UTF8);
+            string original = Path.Combine(root, "original.wlk");
+            string rotated = Path.Combine(root, "rotated.wlk");
+            const string oldPassword = "original vault password 2026";
+            const string newPassword = "rotated stronger password 2026";
+            VaultService.CreateVault([source], original, oldPassword);
+
+            VaultService.ReKeyVault(original, oldPassword, newPassword, rotated);
+            Assert(File.Exists(original), "Password rotation removed the original vault.");
+            Assert(File.Exists(rotated), "Password rotation did not create a new vault.");
+            VaultService.VerifyVault(original, oldPassword);
+            VaultService.VerifyVault(rotated, newPassword);
+            AssertThrows<CryptographicException>(() => VaultService.VerifyVault(rotated, oldPassword));
+            AssertThrows<CryptographicException>(() => VaultService.VerifyVault(original, newPassword));
+
+            string restore = Path.Combine(root, "restore");
+            Directory.CreateDirectory(restore);
+            string restored = VaultService.RestoreVault(rotated, newPassword, restore);
+            Assert(File.ReadAllText(Path.Combine(restored, "rotation-secret.txt")).Contains("preserve encrypted content", StringComparison.Ordinal),
+                "Rotated vault content did not restore correctly.");
         });
     }
 
