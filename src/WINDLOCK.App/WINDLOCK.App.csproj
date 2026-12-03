@@ -18,5 +18,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../WINDLOCK.Core/WINDLOCK.Core.csproj" />
+    <ProjectReference Include="../WINDLOCK.Workspace/WINDLOCK.Workspace.csproj" />
   </ItemGroup>
 </Project>
