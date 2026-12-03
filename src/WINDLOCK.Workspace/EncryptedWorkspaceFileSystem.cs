@@ -343,6 +343,7 @@ internal sealed class EncryptedWorkspaceFileSystem : FileSystemBase
     {
         string oldPath = NormalizePath(fileName);
         string newPath = NormalizePath(newFileName);
+        if (oldPath.Length == 0) return STATUS_ACCESS_DENIED;
         _store.Rename(oldPath, newPath, replaceIfExists);
         if (fileDesc is FileDescriptor file) file.Path = newPath;
         if (fileDesc is DirectoryDescriptor directory) directory.Path = newPath;
