@@ -127,6 +127,7 @@ internal sealed class MainForm : Form
         actions.Controls.Add(CreateButton("Create TPM workspace", OnCreateTpmWorkspace, primary: true));
         actions.Controls.Add(CreateButton("Mount workspace (TPM)", OnMountWorkspaceWithTpm, secondary: true));
         actions.Controls.Add(CreateButton("Mount workspace (recovery)", OnMountWorkspaceWithRecovery, secondary: true));
+        actions.Controls.Add(CreateButton("Rebind TPM (recovery)", OnRebindTpm, secondary: true));
         actions.Controls.Add(CreateButton("Lock / unmount workspace", OnLockWorkspace, secondary: true));
         actions.Controls.Add(CreateButton("Check TPM readiness", OnCheckTpmReadiness, secondary: true));
         bottom.Controls.Add(actions, 0, 0);
@@ -465,6 +466,46 @@ internal sealed class MainForm : Form
                 Environment.NewLine + Environment.NewLine +
                 "Use this recovery path when the original TPM device is unavailable. Re-enrol a new TPM binding on the replacement device after verifying recovery.",
                 "WINDLOCK — Workspace recovered",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+        }
+    }
+
+    private async void OnRebindTpm(object? sender, EventArgs e)
+    {
+        if (_mountedWorkspace is not null)
+        {
+            MessageBox.Show(this, "Lock the currently mounted workspace before rebinding its TPM key.", "WINDLOCK", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        string recoveryPassword = _password.Text;
+        if (recoveryPassword.Length < RecoveryPasswordKeyProtector.MinimumPasswordLength)
+        {
+            MessageBox.Show(this, "Enter the 16-character minimum recovery passphrase first.", "WINDLOCK", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        using var folder = new FolderBrowserDialog
+        {
+            Description = "Select the recovered WINDLOCK workspace folder on this device.",
+            UseDescriptionForTitle = true,
+            ShowNewFolderButton = false
+        };
+        if (folder.ShowDialog(this) != DialogResult.OK) return;
+
+        bool success = await RunBusy(report => Task.Run(() =>
+            WorkspaceProvisioner.RebindTpmFromRecoveryPassword(folder.SelectedPath, recoveryPassword)));
+        _password.Clear();
+        _confirm.Clear();
+        _newPassword.Clear();
+
+        if (success)
+        {
+            _status.Text = "Workspace TPM binding verified on this device.";
+            MessageBox.Show(this,
+                "The recovery passphrase was verified, a TPM key was enrolled on this device, and both TPM and recovery unlock paths passed verification. The existing workspace data and recovery passphrase were preserved.",
+                "WINDLOCK — TPM rebind complete",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
         }
