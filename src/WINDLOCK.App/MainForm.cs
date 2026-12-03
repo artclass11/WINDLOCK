@@ -101,7 +101,7 @@ internal sealed class MainForm : Form
         securityTable.Controls.Add(_newPassword, 1, 2);
         securityTable.Controls.Add(new Label
         {
-            Text = "Use at least 12 characters. Passwords are never saved or recoverable by WINDLOCK.",
+            Text = "Use at least 16 characters. Passwords are never saved or recoverable by WINDLOCK.",
             AutoSize = true,
             ForeColor = Color.FromArgb(100, 103, 100),
             Padding = new Padding(0, 7, 0, 0)
@@ -200,9 +200,9 @@ internal sealed class MainForm : Form
 
         string password = _password.Text;
         string confirmation = _confirm.Text;
-        if (password.Length < 12 || !string.Equals(password, confirmation, StringComparison.Ordinal))
+        if (password.Length < VaultService.MinimumPasswordLength || !string.Equals(password, confirmation, StringComparison.Ordinal))
         {
-            MessageBox.Show(this, "Enter a password of at least 12 characters and confirm it exactly.", "WINDLOCK", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, "Enter a password of at least 16 characters and confirm it exactly.", "WINDLOCK", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
@@ -228,7 +228,7 @@ internal sealed class MainForm : Form
     private async void OnVerifyVault(object? sender, EventArgs e)
     {
         string password = _password.Text;
-        if (password.Length < 12)
+        if (password.Length < VaultService.MinimumPasswordLength)
         {
             MessageBox.Show(this, "Enter the vault password first.", "WINDLOCK", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
@@ -247,7 +247,7 @@ internal sealed class MainForm : Form
     private async void OnRestoreVault(object? sender, EventArgs e)
     {
         string password = _password.Text;
-        if (password.Length < 12)
+        if (password.Length < VaultService.MinimumPasswordLength)
         {
             MessageBox.Show(this, "Enter the vault password first.", "WINDLOCK", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
@@ -274,10 +274,10 @@ internal sealed class MainForm : Form
         string newPassword = _confirm.Text;
         string newPasswordConfirmation = _newPassword.Text;
 
-        if (currentPassword.Length < 12 || newPassword.Length < 12 ||
+        if (currentPassword.Length < VaultService.MinimumPasswordLength || newPassword.Length < VaultService.MinimumPasswordLength ||
             !string.Equals(newPassword, newPasswordConfirmation, StringComparison.Ordinal))
         {
-            MessageBox.Show(this, "Enter the current password, a new password of at least 12 characters, and confirm the new password exactly.", "WINDLOCK", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, "Enter the current password, a new password of at least 16 characters, and confirm the new password exactly.", "WINDLOCK", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
