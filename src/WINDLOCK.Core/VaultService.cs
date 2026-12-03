@@ -6,6 +6,7 @@ namespace Windlock.Core;
 
 public static class VaultService
 {
+    public const int MinimumPasswordLength = 16;
     internal const int Iterations = 600_000;
     internal const int ChunkSize = 1024 * 1024;
     internal const int HeaderLength = 44;
@@ -196,8 +197,8 @@ public static class VaultService
 
     private static void ValidatePassword(string password)
     {
-        if (string.IsNullOrEmpty(password) || password.Length < 12)
-            throw new ArgumentException("Use a password of at least 12 characters.", nameof(password));
+        if (string.IsNullOrEmpty(password) || password.Length < MinimumPasswordLength)
+            throw new ArgumentException($"Use a password of at least {MinimumPasswordLength} characters.", nameof(password));
         if (Encoding.UTF8.GetByteCount(password.Normalize(NormalizationForm.FormC)) > 1024)
             throw new ArgumentException("Password is too long.", nameof(password));
     }
