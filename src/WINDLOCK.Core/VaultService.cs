@@ -83,20 +83,32 @@ public static class VaultService
         if (!File.Exists(vault)) throw new FileNotFoundException("Vault file not found.", vault);
         if (!Directory.Exists(destination)) throw new DirectoryNotFoundException("Choose an existing restore destination folder.");
 
-        string restoreRoot = CreateUniqueRestoreDirectory(destination);
+        // Preflight the entire vault before creating any plaintext output. The same read-only
+        // handle remains open with FileShare.Read, preventing writes/deletes on Windows between
+        // verification and extraction.
+        using var source = new FileStream(vault, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024, FileOptions.SequentialScan);
+        status?.Invoke("Authenticating the complete vault before restoring any plaintext…");
+        ValidateVaultContent(source, password, status);
+        source.Position = 0;
+
+        string stagingRoot = CreateStagingDirectory(destination);
         try
         {
-            status?.Invoke("Authenticating vault and restoring files…");
-            using var source = new FileStream(vault, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024, FileOptions.SequentialScan);
-            using var decrypted = new VaultDecryptingStream(source, password);
-            ReadPayload(decrypted, restoreRoot, status);
-            EnsureNoTrailingPayload(decrypted);
+            status?.Invoke("Extracting verified vault contents into a private staging folder…");
+            using (var decrypted = new VaultDecryptingStream(source, password))
+            {
+                ReadPayload(decrypted, stagingRoot, status);
+                EnsureNoTrailingPayload(decrypted);
+            }
+
+            string finalPath = CreateFinalRestorePath(destination);
+            Directory.Move(stagingRoot, finalPath);
             status?.Invoke("Vault authenticated and restored.");
-            return restoreRoot;
+            return finalPath;
         }
         catch
         {
-            TryDeleteDirectory(restoreRoot);
+            TryDeleteDirectory(stagingRoot);
             throw;
         }
     }
@@ -109,10 +121,17 @@ public static class VaultService
 
         status?.Invoke("Checking every encrypted chunk and vault entry…");
         using var source = new FileStream(vault, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024, FileOptions.SequentialScan);
+        ValidateVaultContent(source, password, status);
+        status?.Invoke("Vault is valid. No files were extracted.");
+    }
+
+    private static void ValidateVaultContent(Stream source, string password, Action<string>? status)
+    {
+        if (!source.CanSeek) throw new ArgumentException("Vault verification requires a seekable file stream.", nameof(source));
+        source.Position = 0;
         using var decrypted = new VaultDecryptingStream(source, password);
         ReadPayload(decrypted, null, status);
         EnsureNoTrailingPayload(decrypted);
-        status?.Invoke("Vault is valid. No files were extracted.");
     }
 
     private static void ValidatePassword(string password)
@@ -352,9 +371,16 @@ public static class VaultService
     private static void EnsureNoTrailingPayload(Stream payload)
     {
         byte[] buffer = new byte[8192];
-        if (payload.Read(buffer, 0, buffer.Length) != 0)
-            throw new InvalidDataException("The vault contains data after its payload terminator.");
-        // Reading to EOF also authenticates the final encrypted end marker and detects truncation.
+        try
+        {
+            if (payload.Read(buffer, 0, buffer.Length) != 0)
+                throw new InvalidDataException("The vault contains data after its payload terminator.");
+            // Reading to EOF also authenticates the final encrypted end marker and detects truncation.
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(buffer);
+        }
     }
 
     private static void CopyExactly(Stream input, Stream output, long bytes)
@@ -406,18 +432,32 @@ public static class VaultService
         return BinaryPrimitives.ReadInt64BigEndian(bytes);
     }
 
-    private static string CreateUniqueRestoreDirectory(string parent)
+    private static string CreateStagingDirectory(string parent)
     {
-        string stem = "WINDLOCK-Restored-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
         for (int i = 0; i < 20; i++)
         {
-            // A random suffix prevents two restores in the same second from reusing a previous output folder.
-            string candidate = Path.Combine(parent, stem + "-" + Guid.NewGuid().ToString("N"));
+            string candidate = Path.Combine(parent, ".windlock-staging-" + Guid.NewGuid().ToString("N"));
             if (File.Exists(candidate) || Directory.Exists(candidate)) continue;
             Directory.CreateDirectory(candidate);
+            try { File.SetAttributes(candidate, FileAttributes.Directory | FileAttributes.Hidden); }
+            catch
+            {
+                TryDeleteDirectory(candidate);
+                throw;
+            }
             return candidate;
         }
-        throw new IOException("Could not create a new, unused restore directory.");
+        throw new IOException("Could not create a new, unused private staging folder.");
+    }
+
+    private static string CreateFinalRestorePath(string parent)
+    {
+        for (int i = 0; i < 20; i++)
+        {
+            string candidate = Path.Combine(parent, "WINDLOCK-Restored-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..8]);
+            if (!File.Exists(candidate) && !Directory.Exists(candidate)) return candidate;
+        }
+        throw new IOException("Could not create a unique final restore folder.");
     }
 
     private static string FormatBytes(long bytes) => bytes < 1024 * 1024
