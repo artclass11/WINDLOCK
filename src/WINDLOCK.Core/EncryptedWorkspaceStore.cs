@@ -868,10 +868,10 @@ public sealed class EncryptedWorkspaceStore : IDisposable
     }
 
     private static string GetLeafName(string path) => path[(path.LastIndexOf('/') + 1)..];
-    private static string? ParentPath(string path)
+    private static string ParentPath(string path)
     {
         int slash = path.LastIndexOf('/');
-        return slash < 0 ? null : slash == 0 ? "" : path[..slash];
+        return slash < 0 || slash == 0 ? "" : path[..slash];
     }
 
     private static string NormalizePath(string path)
