@@ -16,7 +16,10 @@ internal static class Program
             ("reject traversal and Windows device paths", RejectUnsafePaths),
             ("reject weak passwords", RejectWeakPassword),
             ("wrap and recover a workspace key with an independent passphrase", WorkspaceRecoveryRoundTrip),
-            ("reject incorrect recovery passwords and modified envelopes", WorkspaceRecoveryRejectsTampering)
+            ("reject incorrect recovery passwords and modified envelopes", WorkspaceRecoveryRejectsTampering),
+            ("store workspace files in encrypted random-access blocks", WorkspaceStoreRoundTrip),
+            ("detect missing encrypted workspace blocks", WorkspaceStoreDetectsMissingBlock),
+            ("open a workspace using the independent recovery envelope", WorkspaceProvisionerRecoveryOpen)
         ];
 
         int failures = 0;
@@ -332,6 +335,176 @@ internal static class Program
             CryptographicOperations.ZeroMemory(slot.Nonce);
             CryptographicOperations.ZeroMemory(slot.WrappedKey);
         }
+    }
+
+    private static void WorkspaceStoreRoundTrip()
+    {
+        WithTempDirectory(root =>
+        {
+            string workspacePath = Path.Combine(root, "private-workspace");
+            Guid workspaceId = Guid.NewGuid();
+            byte[] workspaceKey = RandomNumberGenerator.GetBytes(WorkspaceKeyEnvelope.DataEncryptionKeyLength);
+            byte[] first = RandomNumberGenerator.GetBytes(150_000);
+            byte[] tail = RandomNumberGenerator.GetBytes(2_345);
+            const int tailOffset = 450_000;
+            const int finalLength = 700_000;
+
+            try
+            {
+                using (EncryptedWorkspaceStore store = EncryptedWorkspaceStore.Create(workspacePath, workspaceId, workspaceKey))
+                {
+                    store.CreateDirectory("personal");
+                    using var file = store.CreateFile("personal/secret.bin");
+                    Assert(store.Write(file, 0, first) == first.Length, "Initial encrypted block write was incomplete.");
+                    Assert(store.Write(file, tailOffset, tail) == tail.Length, "Sparse encrypted block write was incomplete.");
+                    store.SetLength(file, finalLength);
+
+                    byte[] expected = new byte[finalLength];
+                    first.CopyTo(expected, 0);
+                    tail.CopyTo(expected, tailOffset);
+                    byte[] actual = new byte[finalLength];
+                    int read = store.Read(file, 0, actual);
+                    Assert(read == finalLength, "Workspace store returned an incorrect read length.");
+                    Assert(actual.SequenceEqual(expected), "Workspace block contents or sparse zero-fill were incorrect.");
+                    CryptographicOperations.ZeroMemory(actual);
+                    CryptographicOperations.ZeroMemory(expected);
+
+                    WorkspaceEntrySnapshot entry = file.GetInfo();
+                    Assert(entry.Path == "personal/secret.bin" && entry.Length == finalLength, "Workspace file metadata is incorrect.");
+                    Assert(store.ListDirectory("personal").Count == 1, "Workspace directory listing is incorrect.");
+                }
+
+                byte[] rawManifest = File.ReadAllBytes(Path.Combine(workspacePath, "manifest.wlm"));
+                try
+                {
+                    string rawText = System.Text.Encoding.UTF8.GetString(rawManifest);
+                    Assert(!rawText.Contains("personal", StringComparison.Ordinal) &&
+                           !rawText.Contains("secret.bin", StringComparison.Ordinal),
+                        "Workspace manifest exposed plaintext names.");
+                }
+                finally { CryptographicOperations.ZeroMemory(rawManifest); }
+
+                using (EncryptedWorkspaceStore reopened = EncryptedWorkspaceStore.Open(workspacePath, workspaceId, workspaceKey))
+                using (EncryptedWorkspaceStore.WorkspaceFileHandle file = reopened.OpenFile("personal/secret.bin"))
+                {
+                    byte[] actual = new byte[finalLength];
+                    try
+                    {
+                        Assert(reopened.Read(file, 0, actual) == finalLength, "Reopened workspace returned an incorrect read length.");
+                        Assert(actual.AsSpan(0, first.Length).SequenceEqual(first), "Reopened workspace initial data did not match.");
+                        Assert(actual.AsSpan(tailOffset, tail.Length).SequenceEqual(tail), "Reopened workspace tail data did not match.");
+                        Assert(actual.AsSpan(first.Length, tailOffset - first.Length).IndexOfAnyExcept((byte)0) < 0,
+                            "Sparse workspace region was not zero-filled.");
+                    }
+                    finally { CryptographicOperations.ZeroMemory(actual); }
+
+                    reopened.Rename("personal/secret.bin", "personal/renamed.bin", false);
+                    Assert(reopened.GetEntry("personal/renamed.bin").Length == finalLength, "Workspace rename did not preserve file metadata.");
+                    reopened.SetLength(file, 128);
+                    reopened.SetLength(file, 256);
+                    byte[] resized = new byte[256];
+                    try
+                    {
+                        Assert(reopened.Read(file, 0, resized) == 256, "Resized workspace file returned an incorrect length.");
+                        Assert(resized.AsSpan(128).IndexOfAnyExcept((byte)0) < 0, "Workspace truncate-then-extend exposed old tail data.");
+                    }
+                    finally { CryptographicOperations.ZeroMemory(resized); }
+                }
+
+                using (EncryptedWorkspaceStore reopened = EncryptedWorkspaceStore.Open(workspacePath, workspaceId, workspaceKey))
+                {
+                    Assert(reopened.ListDirectory("personal").Single().Path == "personal/renamed.bin",
+                        "Workspace rename was not persisted.");
+                    reopened.Delete("personal/renamed.bin");
+                    Assert(reopened.ListDirectory("personal").Count == 0, "Workspace delete was not persisted.");
+                }
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(workspaceKey);
+                CryptographicOperations.ZeroMemory(first);
+                CryptographicOperations.ZeroMemory(tail);
+            }
+        });
+    }
+
+    private static void WorkspaceStoreDetectsMissingBlock()
+    {
+        WithTempDirectory(root =>
+        {
+            string workspacePath = Path.Combine(root, "missing-block-workspace");
+            Guid workspaceId = Guid.NewGuid();
+            byte[] key = RandomNumberGenerator.GetBytes(EncryptedWorkspaceStore.DataEncryptionKeyLength);
+            Guid fileId;
+            try
+            {
+                using (EncryptedWorkspaceStore store = EncryptedWorkspaceStore.Create(workspacePath, workspaceId, key))
+                using (var file = store.CreateFile("data.bin"))
+                {
+                    byte[] marker = [0x43];
+                    store.Write(file, 3L * EncryptedWorkspaceStore.BlockSize, marker);
+                    fileId = file.GetInfo().Id;
+                }
+
+                string missingBlock = Path.Combine(workspacePath, "objects", fileId.ToString("N"), "0000000000000001.blk");
+                Assert(File.Exists(missingBlock), "Sparse gap block was not materialized in encrypted storage.");
+                File.Delete(missingBlock);
+
+                using EncryptedWorkspaceStore reopened = EncryptedWorkspaceStore.Open(workspacePath, workspaceId, key);
+                using EncryptedWorkspaceStore.WorkspaceFileHandle fileHandle = reopened.OpenFile("data.bin");
+                byte[] readBuffer = new byte[32];
+                AssertThrows<InvalidDataException>(() => reopened.Read(fileHandle, EncryptedWorkspaceStore.BlockSize, readBuffer));
+                CryptographicOperations.ZeroMemory(readBuffer);
+            }
+            finally { CryptographicOperations.ZeroMemory(key); }
+        });
+    }
+
+    private static void WorkspaceProvisionerRecoveryOpen()
+    {
+        WithTempDirectory(root =>
+        {
+            string workspacePath = Path.Combine(root, "recovery-workspace");
+            Guid workspaceId = Guid.NewGuid();
+            byte[] key = RandomNumberGenerator.GetBytes(WorkspaceKeyEnvelope.DataEncryptionKeyLength);
+            const string recoveryPassword = "recovery phrase for workspace 2026";
+
+            try
+            {
+                using (EncryptedWorkspaceStore store = EncryptedWorkspaceStore.Create(workspacePath, workspaceId, key))
+                    store.CreateDirectory("recovered");
+
+                RecoveryPasswordKeySlot recovery = RecoveryPasswordKeyProtector.Wrap(workspaceId, key, recoveryPassword);
+                var envelope = new WorkspaceKeyEnvelope
+                {
+                    FormatVersion = WorkspaceKeyEnvelope.CurrentFormatVersion,
+                    WorkspaceId = workspaceId.ToString("N"),
+                    KeyProtection = "TPM+RecoveryPassword",
+                    TpmProvider = TpmKeyProtector.ProviderName,
+                    TpmKeyName = TpmKeyProtector.GetKeyName(workspaceId),
+                    TpmWrappedKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(256)),
+                    RecoveryKdf = "PBKDF2-HMAC-SHA-256",
+                    RecoveryIterations = recovery.Iterations,
+                    RecoverySalt = Convert.ToBase64String(recovery.Salt),
+                    RecoveryNonce = Convert.ToBase64String(recovery.Nonce),
+                    RecoveryWrappedKey = Convert.ToBase64String(recovery.WrappedKey)
+                };
+                byte[] json = envelope.ToJson();
+                try { File.WriteAllBytes(Path.Combine(workspacePath, "workspace.key.json"), json); }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(json);
+                    CryptographicOperations.ZeroMemory(recovery.Salt);
+                    CryptographicOperations.ZeroMemory(recovery.Nonce);
+                    CryptographicOperations.ZeroMemory(recovery.WrappedKey);
+                }
+
+                using EncryptedWorkspaceStore reopened = WorkspaceProvisioner.OpenWithRecoveryPassword(workspacePath, recoveryPassword);
+                Assert(reopened.WorkspaceId == workspaceId, "Recovery-opened workspace has the wrong identity.");
+                Assert(reopened.GetEntry("recovered").IsDirectory, "Recovery-opened workspace manifest did not load correctly.");
+            }
+            finally { CryptographicOperations.ZeroMemory(key); }
+        });
     }
 
     private static void WithTempDirectory(Action<string> action)
