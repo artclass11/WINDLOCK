@@ -554,7 +554,7 @@ internal static class SafeArchivePath
     internal static void ValidateRelativePath(string path)
     {
         if (string.IsNullOrWhiteSpace(path) || path.Length > 32_760 || path.StartsWith('/') ||
-            path.Contains('\\') || path.Contains(':') || path.Contains('\0'))
+            path.Contains('\\') || path.Contains(':') || path.Contains('\0') || path.Any(ch => ch is '<' or '>' or '"' or '|' or '?' or '*'))
             throw new InvalidDataException("The vault contains an unsafe path.");
 
         string[] parts = path.Split('/');
