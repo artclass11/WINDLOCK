@@ -512,7 +512,11 @@ internal static class SafeArchivePath
 
     private static HashSet<string> BuildReservedNames()
     {
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "CON", "PRN", "AUX", "NUL" };
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+            "COM¹", "COM²", "COM³", "LPT¹", "LPT²", "LPT³"
+        };
         for (int i = 1; i <= 9; i++)
         {
             names.Add("COM" + i);
