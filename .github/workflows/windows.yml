@@ -1,4 +1,4 @@
-name: Windows build and tests
+name: Windows secure build and tests
 
 on:
   push:
@@ -10,10 +10,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: windlock-windows-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-test-publish:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Check out source
         uses: actions/checkout@v7
@@ -23,19 +27,44 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
-      - name: Build core
-        run: dotnet build src/WINDLOCK.Core/WINDLOCK.Core.csproj --configuration Release
+      - name: Show SDK
+        run: dotnet --info
 
-      - name: Run security and round-trip tests
+      - name: Build core with warnings as errors
+        run: dotnet build src/WINDLOCK.Core/WINDLOCK.Core.csproj --configuration Release -warnaserror
+
+      - name: Run security and regression tests
         run: dotnet run --project tests/WINDLOCK.Tests/WINDLOCK.Tests.csproj --configuration Release
+
+      - name: Build Windows desktop app
+        run: dotnet build src/WINDLOCK.App/WINDLOCK.App.csproj --configuration Release -warnaserror
+
+      - name: Check vulnerable NuGet dependencies
+        shell: pwsh
+        run: |
+          dotnet list src/WINDLOCK.App/WINDLOCK.App.csproj package --vulnerable --include-transitive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet list src/WINDLOCK.Core/WINDLOCK.Core.csproj package --vulnerable --include-transitive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Publish self-contained Windows x64 app
         run: dotnet publish src/WINDLOCK.App/WINDLOCK.App.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true --output artifacts/win-x64
 
-      - name: Upload Windows build
+      - name: Publish self-contained Windows ARM64 app
+        run: dotnet publish src/WINDLOCK.App/WINDLOCK.App.csproj --configuration Release --runtime win-arm64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true --output artifacts/win-arm64
+
+      - name: Upload Windows x64 build
         uses: actions/upload-artifact@v6
         with:
           name: windlock-windows-x64
           path: artifacts/win-x64/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Windows ARM64 build
+        uses: actions/upload-artifact@v6
+        with:
+          name: windlock-windows-arm64
+          path: artifacts/win-arm64/
           if-no-files-found: error
           retention-days: 30
