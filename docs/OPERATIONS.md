@@ -37,3 +37,17 @@ Deleting the source after making a vault is a separate decision and is not perfo
 ## Compatibility
 
 The current documented vault format is version 1. Keep the original application available until all vaults have been migrated and verified after any future format change.
+
+
+## Experimental TPM workspace
+
+The experimental desktop workspace actions are available from the enterprise/tpm-workspace-foundation draft branch:
+
+1. Install the supported WinFsp Windows driver/runtime separately from its official installer. Restart WINDLOCK after installation. WINDLOCK will not download, run, or install drivers for you.
+2. Confirm TPM support using Check TPM readiness.
+3. Choose Create TPM workspace and provide a separate recovery passphrase of at least 16 characters. Keep it outside the workspace.
+4. Choose Mount workspace (TPM) to unlock on the original device, or Mount workspace (recovery) on a replacement device.
+5. After recovery unlock on a replacement device, choose Rebind TPM (recovery) to enroll a new device-bound key. This action verifies both TPM and recovery unlock paths before publishing the replacement key envelope.
+6. Use Lock / unmount workspace before shutting down, removing storage, or backing up the workspace directory.
+
+The virtual drive requires the WinFsp driver and a working Microsoft Platform Crypto Provider for TPM unlock. The recovery path does not require the original TPM. Keep the workspace folder and recovery passphrase backed up separately. The experimental mount is currently single-user/current-user scoped; per-file ACL persistence is not implemented. Do not rely on it as the only copy of critical data until physical hardware testing and independent review are complete.

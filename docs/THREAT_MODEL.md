@@ -35,7 +35,7 @@ Protect the confidentiality and integrity of files after they have been serializ
 
 WINDLOCK does not protect plaintext originals before vault creation or after restore. It is not a secure-erasure tool. It cannot defend against keyloggers, memory scraping by an administrator/kernel attacker, malware running as the same user, malicious filesystem filter drivers, a compromised OS, physical coercion, screen capture, or copying after files are restored. A hidden staging directory is not a security boundary against another process running as the same user.
 
-The current product is not a mounted encrypted filesystem, a DLP agent, an endpoint security platform, a multi-user enterprise key-management service, or an identity-provider integration.
+The experimental draft branch includes a WinFsp-mounted encrypted workspace, but this remains a single-user workspace prototype. WINDLOCK is not a DLP agent, endpoint security platform, multi-user enterprise key-management service, or identity-provider integration.
 
 ## Known engineering risks
 
@@ -43,7 +43,10 @@ The current product is not a mounted encrypted filesystem, a DLP agent, an endpo
 - Managed path checks do not fully eliminate all filesystem time-of-check/time-of-use races against a hostile process able to modify directories concurrently. The product must not be used as a defense against a local administrator or same-user attacker controlling the restore destination.
 - File and directory ACLs are inherited from the selected destination. Users should choose a destination with appropriate Windows permissions and BitLocker/device encryption.
 - Vault format version 1 binds the header into every chunk's authenticated data. Password rotation therefore re-encrypts the complete vault rather than simply changing a key wrapper.
-- No independent cryptographic review or penetration test has been completed.
+- The mounted workspace stores per-file keys in wrapped form and clears open per-file keys during unmount, but no independent cryptographic review or penetration test has been completed.
+- The WinFsp adapter disables persistent ACLs and denies SetSecurity. It currently relies on a current-user security descriptor and does not implement Windows per-file ACL/owner semantics.
+- Workspace block replacement is atomic per block; a multi-block write is not yet a single crash-atomic transaction. Journaled recovery and forced process termination testing are still required.
+- The mounted branch has not yet been tested on physical TPM hardware or a machine with the separately installed WinFsp driver.
 
 ## Deployment guidance
 

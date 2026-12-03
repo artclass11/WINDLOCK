@@ -66,9 +66,20 @@ MIT. See [LICENSE](LICENSE).
 
 ## Enterprise hardening status
 
-WINDLOCK is an open-source local vault application, not yet a centrally managed enterprise endpoint product. It does not currently provide transparent mounted drives, Active Directory/Entra policy, multi-user key escrow, Windows Hello/TPM-backed unlock, installer signing, tamper-proof central audit, or compliance certification. See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md), [docs/SECURITY_TESTS.md](docs/SECURITY_TESTS.md), [docs/OPERATIONS.md](docs/OPERATIONS.md), and [docs/ENTERPRISE_ROADMAP.md](docs/ENTERPRISE_ROADMAP.md). Releases are not code-signed unless a release explicitly says otherwise. The first public version has not undergone an independent penetration test or cryptographic audit.
+WINDLOCK is an open-source local security application, not a centrally managed enterprise endpoint product. It does not provide Active Directory/Entra policy, multi-user key escrow, Windows Hello PIN/biometric unlock, installer signing, tamper-proof central audit, or compliance certification. The mounted-workspace feature is currently in a draft pull request and is not part of the stable main-branch release. See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md), [docs/SECURITY_TESTS.md](docs/SECURITY_TESTS.md), [docs/OPERATIONS.md](docs/OPERATIONS.md), and [docs/ENTERPRISE_ROADMAP.md](docs/ENTERPRISE_ROADMAP.md). Releases are not code-signed unless a release explicitly says otherwise. The first public version has not undergone an independent penetration test or cryptographic audit.
 
 
-## TPM workspace foundation
+## Experimental TPM-backed encrypted workspace
 
-The experimental branch `enterprise/tpm-workspace-foundation` adds a TPM readiness check and versioned TPM + recovery-password key envelope primitives for the future mounted workspace. The normal .wlk archive remains password-based. The TPM workspace foundation is not yet a mounted drive and should not be used as the sole copy of critical data until the encrypted backing store and mount provider are implemented and tested.
+The draft branch `enterprise/tpm-workspace-foundation` now contains an optional mounted-workspace implementation, built separately from the existing .wlk archive:
+
+- Random 256-bit workspace key wrapped by a non-exportable RSA key in the Windows Microsoft Platform Crypto Provider (TPM KSP).
+- Independent 16-character-minimum recovery passphrase using PBKDF2-HMAC-SHA-256 (1,200,000 iterations) and AES-256-GCM.
+- Encrypted workspace manifest; file and directory names stay inside authenticated encrypted metadata.
+- Per-file random data keys and authenticated 64-KiB encrypted blocks, with atomic block replacement and a 1-TiB workspace capacity limit.
+- Optional WinFsp user-mode filesystem adapter with create/read/write/resize/rename/delete/list/flush operations.
+- Desktop actions to create a TPM workspace, mount using TPM, mount using recovery, rebind a replacement device's TPM key, and lock/unmount.
+
+**Prerequisites:** Windows with a working TPM and Microsoft's Platform Crypto Provider for TPM operations, plus the separately installed WinFsp runtime and signed driver for mounting. WINDLOCK does not download or silently install a system driver. The experimental adapter uses a current-user security descriptor and does not yet persist per-file ACLs; it is not a DLP or multi-user access-control system.
+
+The .wlk archive remains password-based and compatible with the original workflow. Keep independent backups and verify recovery before storing important data. The mount provider still requires physical Windows + TPM + WinFsp integration testing and independent security review; the draft PR must pass current Windows CI before merge.

@@ -561,7 +561,7 @@ internal sealed class MainForm : Form
             _status.Text = result.Status;
             MessageBox.Show(this,
                 result.Status + Environment.NewLine + Environment.NewLine +
-                "This checks TPM-backed key creation and round-trip access. It does not create or mount an encrypted workspace.",
+                "This checks TPM-backed key creation and round-trip access. It does not create or mount a workspace by itself.",
                 result.Available ? "WINDLOCK — TPM ready" : "WINDLOCK — TPM unavailable",
                 MessageBoxButtons.OK,
                 result.Available ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
