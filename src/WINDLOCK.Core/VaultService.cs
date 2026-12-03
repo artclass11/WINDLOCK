@@ -332,7 +332,7 @@ public static class VaultService
             if (type == 2)
             {
                 if (restoreRoot is not null) CreateDirectoryEntry(restoreRoot, relative);
-                status?.Invoke("Restoring folder: " + relative);
+                status?.Invoke(restoreRoot is null ? "Authenticated folder: " + relative : "Restoring folder: " + relative);
                 continue;
             }
 
@@ -354,7 +354,7 @@ public static class VaultService
                 CopyExactly(payload, file, fileLength);
                 file.Flush(true);
             }
-            status?.Invoke("Restored: " + relative);
+            status?.Invoke(restoreRoot is null ? "Authenticated file: " + relative : "Restored: " + relative);
         }
     }
 
