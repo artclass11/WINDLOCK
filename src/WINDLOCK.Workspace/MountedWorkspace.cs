@@ -41,11 +41,11 @@ public sealed class MountedWorkspace : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        try { _host.Unmount(); }
+        try { _host.Dispose(); }
         finally
         {
             try { _store.Flush(); }
-            finally { _host.Dispose(); }
+            finally { _store.Dispose(); }
         }
     }
 }
