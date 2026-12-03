@@ -12,7 +12,6 @@ public sealed record TpmKeySlot(string KeyName, byte[] WrappedKey);
 /// This protects a workspace key at rest; the workspace key itself is still present in
 /// application memory while the workspace is mounted.
 /// </summary>
-[SupportedOSPlatform("windows")]
 public static class TpmKeyProtector
 {
     public const string ProviderName = "Microsoft Platform Crypto Provider";
@@ -26,6 +25,7 @@ public static class TpmKeyProtector
         return KeyPrefix + workspaceId.ToString("N");
     }
 
+    [SupportedOSPlatform("windows")]
     public static TpmKeySlot CreateAndWrap(Guid workspaceId, ReadOnlySpan<byte> dataEncryptionKey)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("TPM-backed workspace unlock is available only on Windows.");
@@ -71,6 +71,7 @@ public static class TpmKeyProtector
         }
     }
 
+    [SupportedOSPlatform("windows")]
     public static byte[] Unwrap(Guid workspaceId, string keyName, ReadOnlySpan<byte> wrappedKey)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("TPM-backed workspace unlock is available only on Windows.");
@@ -102,6 +103,7 @@ public static class TpmKeyProtector
         }
     }
 
+    [SupportedOSPlatform("windows")]
     public static void Delete(Guid workspaceId, string keyName)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("TPM-backed workspace unlock is available only on Windows.");
@@ -114,6 +116,7 @@ public static class TpmKeyProtector
     /// Performs a real create/wrap/unwrap/delete self-test against the TPM provider.
     /// This is a capability check, not a substitute for testing on the target device.
     /// </summary>
+    [SupportedOSPlatform("windows")]
     public static bool TryProbe(out string status)
     {
         if (!OperatingSystem.IsWindows())
@@ -150,6 +153,7 @@ public static class TpmKeyProtector
         }
     }
 
+    [SupportedOSPlatform("windows")]
     internal static void TryDelete(string keyName)
     {
         if (!OperatingSystem.IsWindows()) return;
