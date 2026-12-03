@@ -75,7 +75,12 @@ internal sealed class EncryptedWorkspaceFileSystem : FileSystemBase
         return STATUS_SUCCESS;
     }
 
-    public override int GetVolumeInfo(out NativeVolumeInfo volumeInfo)
+    public override void Unmounted(object host)
+    {
+        _store.Flush();
+    }
+
+    public override unsafe int GetVolumeInfo(out NativeVolumeInfo volumeInfo)
     {
         volumeInfo = default;
         long used = _store.GetUsedBytes();
@@ -306,7 +311,7 @@ internal sealed class EncryptedWorkspaceFileSystem : FileSystemBase
         }
 
         WorkspaceEntrySnapshot current = file.Handle.GetInfo();
-        if (!setAllocationSize || newSize < (ulong)current.Length)
+        if (!setAllocationSize)
             _store.SetLength(file.Handle, checked((long)newSize));
 
         fileInfo = ToNativeInfo(file.Handle.GetInfo());
