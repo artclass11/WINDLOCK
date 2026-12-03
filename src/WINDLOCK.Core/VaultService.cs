@@ -114,6 +114,57 @@ public static class VaultService
         }
     }
 
+    /// <summary>
+    /// Re-encrypts a verified vault under a new password into a separate output file.
+    /// The original vault is never overwritten, so the caller can verify the new vault
+    /// before deciding when to retire the original copy.
+    /// </summary>
+    public static void ReKeyVault(string vaultPath, string currentPassword, string newPassword, string newVaultPath, Action<string>? status = null)
+    {
+        ValidatePassword(currentPassword);
+        ValidatePassword(newPassword);
+        if (string.Equals(currentPassword.Normalize(NormalizationForm.FormC), newPassword.Normalize(NormalizationForm.FormC), StringComparison.Ordinal))
+            throw new ArgumentException("Choose a different password for the new vault.", nameof(newPassword));
+
+        string sourcePath = Path.GetFullPath(vaultPath);
+        string outputPath = Path.GetFullPath(newVaultPath);
+        if (!File.Exists(sourcePath)) throw new FileNotFoundException("Vault file not found.", sourcePath);
+        string? outputDirectory = Path.GetDirectoryName(outputPath);
+        if (string.IsNullOrWhiteSpace(outputDirectory) || !Directory.Exists(outputDirectory))
+            throw new DirectoryNotFoundException("Choose an existing folder for the new vault.");
+        if (string.Equals(sourcePath, outputPath, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Password rotation must create a separate new vault; the original is never overwritten.");
+        if (File.Exists(outputPath) || Directory.Exists(outputPath))
+            throw new IOException("The selected new-vault path already exists. Choose a new filename.");
+
+        string temporaryPath = outputPath + ".tmp-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            using (var source = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024, FileOptions.SequentialScan))
+            {
+                status?.Invoke("Authenticating the complete original vault before password rotation…");
+                ValidateVaultContent(source, currentPassword, status);
+                source.Position = 0;
+
+                using var destination = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1024 * 1024, FileOptions.SequentialScan);
+                using var decrypted = new VaultDecryptingStream(source, currentPassword);
+                using var encrypted = new VaultEncryptingStream(destination, newPassword);
+                CopyStreamAndClear(decrypted, encrypted);
+                encrypted.Complete();
+                destination.Flush(true);
+            }
+
+            if (File.Exists(outputPath) || Directory.Exists(outputPath))
+                throw new IOException("The new-vault destination appeared while WINDLOCK was working; no file was overwritten.");
+            File.Move(temporaryPath, outputPath, false);
+            status?.Invoke("New password-protected vault created. The original vault was left unchanged.");
+        }
+        finally
+        {
+            TryDeleteFile(temporaryPath);
+        }
+    }
+
     public static void VerifyVault(string vaultPath, string password, Action<string>? status = null)
     {
         ValidatePassword(password);
@@ -377,6 +428,24 @@ public static class VaultService
             if (payload.Read(buffer, 0, buffer.Length) != 0)
                 throw new InvalidDataException("The vault contains data after its payload terminator.");
             // Reading to EOF also authenticates the final encrypted end marker and detects truncation.
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(buffer);
+        }
+    }
+
+    private static void CopyStreamAndClear(Stream input, Stream output)
+    {
+        byte[] buffer = new byte[1024 * 1024];
+        try
+        {
+            while (true)
+            {
+                int read = input.Read(buffer, 0, buffer.Length);
+                if (read == 0) break;
+                output.Write(buffer, 0, read);
+            }
         }
         finally
         {
