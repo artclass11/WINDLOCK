@@ -47,7 +47,7 @@ GitHub Actions builds and tests on Windows, checks for vulnerable NuGet dependen
 
 1. Launch WINDLOCK.
 2. Add files and/or folders.
-3. Enter a strong password (at least 12 characters) and confirm it.
+3. Enter a strong password (at least 16 characters) and confirm it.
 4. Choose **Create encrypted vault** and save the `.wlk` file somewhere outside the selected source folders.
 5. Use **Verify vault** to authenticate and inspect the vault without restoring it.
 6. Use **Restore vault** to write the contents into a new folder.
