@@ -1,0 +1,124 @@
+name: Publish latest Windows download
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windlock-latest-download
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out stable main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build core with warnings as errors
+        run: dotnet build src/WINDLOCK.Core/WINDLOCK.Core.csproj --configuration Release -warnaserror
+
+      - name: Run security and regression tests
+        run: dotnet run --project tests/WINDLOCK.Tests/WINDLOCK.Tests.csproj --configuration Release
+
+      - name: Build desktop application
+        run: dotnet build src/WINDLOCK.App/WINDLOCK.App.csproj --configuration Release -warnaserror
+
+      - name: Check vulnerable NuGet dependencies
+        shell: pwsh
+        run: |
+          dotnet list src/WINDLOCK.App/WINDLOCK.App.csproj package --vulnerable --include-transitive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet list src/WINDLOCK.Core/WINDLOCK.Core.csproj package --vulnerable --include-transitive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Publish Windows x64 executable
+        run: dotnet publish src/WINDLOCK.App/WINDLOCK.App.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true --output artifacts/win-x64
+
+      - name: Publish Windows ARM64 executable
+        run: dotnet publish src/WINDLOCK.App/WINDLOCK.App.csproj --configuration Release --runtime win-arm64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true --output artifacts/win-arm64
+
+      - name: Prepare direct-download release assets
+        shell: pwsh
+        run: |
+          $releaseDir = "release-assets"
+          New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
+          $x64 = "artifacts/win-x64/WINDLOCK.exe"
+          $arm64 = "artifacts/win-arm64/WINDLOCK.exe"
+          if (!(Test-Path $x64)) { throw "Windows x64 executable was not produced." }
+          if (!(Test-Path $arm64)) { throw "Windows ARM64 executable was not produced." }
+
+          Copy-Item $x64 "$releaseDir/WINDLOCK.exe"
+          Copy-Item $arm64 "$releaseDir/WINDLOCK-ARM64.exe"
+          $x64Hash = (Get-FileHash "$releaseDir/WINDLOCK.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          $arm64Hash = (Get-FileHash "$releaseDir/WINDLOCK-ARM64.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          @(
+            "$x64Hash  WINDLOCK.exe",
+            "$arm64Hash  WINDLOCK-ARM64.exe"
+          ) | Set-Content "$releaseDir/SHA256SUMS.txt" -Encoding ascii
+
+          [xml]$project = Get-Content "src/WINDLOCK.App/WINDLOCK.App.csproj"
+          $version = [string]$project.Project.PropertyGroup.Version
+          if ([string]::IsNullOrWhiteSpace($version)) { throw "Application version is missing." }
+          [ordered]@{
+            product = "WINDLOCK"
+            version = $version
+            channel = "continuous"
+            sourceBranch = "main"
+            sourceCommit = $env:GITHUB_SHA
+            workflowRunId = $env:GITHUB_RUN_ID
+            x64Sha256 = $x64Hash
+            arm64Sha256 = $arm64Hash
+            builtAtUtc = (Get-Date).ToUniversalTime().ToString("o")
+          } | ConvertTo-Json | Set-Content "$releaseDir/BUILD-INFO.json" -Encoding utf8
+
+      - name: Publish or update the continuous download
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh --version
+          $tag = "continuous"
+          $title = "WINDLOCK — Latest verified Windows build"
+          $notesPath = Join-Path $env:RUNNER_TEMP "windlock-release-notes.md"
+          @"
+          Latest Windows desktop build from the stable main branch.
+          
+          The build and regression tests must pass before these download files are updated.
+          
+          Download WINDLOCK.exe for Windows x64, or WINDLOCK-ARM64.exe for Windows ARM64.
+          SHA256SUMS.txt contains the executable checksums. BUILD-INFO.json records the source commit and build metadata.
+          
+          This continuous build is a prerelease and is not code-signed. Windows may display an unknown-publisher warning.
+          "@ | Set-Content $notesPath -Encoding utf8
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag --force $tag $env:GITHUB_SHA
+          git push origin "refs/tags/$tag" --force
+          if ($LASTEXITCODE -ne 0) { throw "Could not update continuous build tag." }
+
+          gh release view $tag *> $null
+          $releaseExists = ($LASTEXITCODE -eq 0)
+          if (!$releaseExists) {
+            gh release create $tag release-assets/WINDLOCK.exe release-assets/WINDLOCK-ARM64.exe release-assets/SHA256SUMS.txt release-assets/BUILD-INFO.json --title $title --notes-file $notesPath --prerelease --target $env:GITHUB_SHA
+            if ($LASTEXITCODE -ne 0) { throw "Could not create the continuous download release." }
+          }
+          else {
+            gh release edit $tag --title $title --notes-file $notesPath --prerelease
+            if ($LASTEXITCODE -ne 0) { throw "Could not update continuous release details." }
+            gh release upload $tag release-assets/WINDLOCK.exe release-assets/WINDLOCK-ARM64.exe release-assets/SHA256SUMS.txt release-assets/BUILD-INFO.json --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Could not replace continuous release assets." }
+          }
