@@ -10,6 +10,6 @@
     <RootNamespace>WINDLOCK.App</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\\WINDLOCK.Core\\WINDLOCK.Core.csproj" />
+    <ProjectReference Include="../WINDLOCK.Core/WINDLOCK.Core.csproj" />
   </ItemGroup>
 </Project>
