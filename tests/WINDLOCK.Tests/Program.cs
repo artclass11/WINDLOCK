@@ -143,7 +143,7 @@ internal static class Program
 
     private static void RejectUnsafePaths()
     {
-        foreach (string path in new[] { "../outside.txt", "folder/../../outside", "C:/Windows/system.ini", "folder\\file.txt", "CON.txt", "COM0.txt", "LPT9.log", "folder//file.txt" })
+        foreach (string path in new[] { "../outside.txt", "folder/../../outside", "C:/Windows/system.ini", "folder\\file.txt", "CON.txt", "COM1.txt", "LPT9.log", "folder//file.txt" })
             AssertThrows<InvalidDataException>(() => SafeArchivePath.ValidateRelativePath(path));
         SafeArchivePath.ValidateRelativePath("normal folder/subfolder/document.txt");
     }
