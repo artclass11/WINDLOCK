@@ -494,18 +494,21 @@ internal sealed class MainForm : Form
         };
         if (folder.ShowDialog(this) != DialogResult.OK) return;
 
+        bool rebound = false;
         bool success = await RunBusy(report => Task.Run(() =>
-            WorkspaceProvisioner.RebindTpmFromRecoveryPassword(folder.SelectedPath, recoveryPassword)));
+            rebound = WorkspaceProvisioner.RebindTpmFromRecoveryPassword(folder.SelectedPath, recoveryPassword)));
         _password.Clear();
         _confirm.Clear();
         _newPassword.Clear();
 
         if (success)
         {
-            _status.Text = "Workspace TPM binding verified on this device.";
+            _status.Text = rebound ? "Workspace TPM binding replaced and verified." : "Existing workspace TPM binding verified.";
             MessageBox.Show(this,
-                "The recovery passphrase was verified, a TPM key was enrolled on this device, and both TPM and recovery unlock paths passed verification. The existing workspace data and recovery passphrase were preserved.",
-                "WINDLOCK — TPM rebind complete",
+                rebound
+                    ? "The recovery passphrase was verified, a new TPM key was enrolled on this device, and both TPM and recovery unlock paths passed verification. The existing workspace data and recovery passphrase were preserved."
+                    : "This device already has a working TPM binding for this workspace. Both TPM and recovery unlock paths were verified; no key was changed.",
+                "WINDLOCK — TPM binding verified",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
         }
