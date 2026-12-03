@@ -526,7 +526,7 @@ public sealed class EncryptedWorkspaceStore : IDisposable
         }
     }
 
-    internal WorkspaceEntrySnapshot GetEntry(Guid id)
+    public WorkspaceEntrySnapshot GetEntryById(Guid id)
     {
         lock (_gate)
         {
