@@ -46,10 +46,16 @@ internal static class Program
             byte[] content = RandomNumberGenerator.GetBytes(1_600_123); // Crosses the 1 MiB authenticated-chunk boundary.
             File.WriteAllBytes(Path.Combine(nested, "private.bin"), content);
             File.WriteAllText(Path.Combine(source, "notes.txt"), "WINDLOCK round-trip test — privacy stays local.", System.Text.Encoding.UTF8);
+            File.WriteAllBytes(Path.Combine(source, "empty.bin"), []);
 
             string vault = Path.Combine(root, "sample.wlk");
             VaultService.CreateVault([source], vault, "correct horse battery staple 2026");
             Assert(File.Exists(vault), "Vault file was not created.");
+            string rawVault = System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(vault));
+            Assert(!rawVault.Contains("source documents", StringComparison.Ordinal) &&
+                   !rawVault.Contains("private.bin", StringComparison.Ordinal) &&
+                   !rawVault.Contains("notes.txt", StringComparison.Ordinal),
+                "Vault metadata unexpectedly exposed plaintext paths.");
             VaultService.VerifyVault(vault, "correct horse battery staple 2026");
 
             string restoreParent = Path.Combine(root, "restore");
@@ -59,6 +65,11 @@ internal static class Program
             Assert(File.ReadAllBytes(Path.Combine(restoredSource, "nested", "private.bin")).SequenceEqual(content), "Restored binary content differs.");
             Assert(File.ReadAllText(Path.Combine(restoredSource, "notes.txt")).Contains("privacy stays local", StringComparison.Ordinal), "Restored text content differs.");
             Assert(Directory.Exists(Path.Combine(restoredSource, "empty-folder")), "Empty directory was not restored.");
+            Assert(File.Exists(Path.Combine(restoredSource, "empty.bin")) &&
+                   new FileInfo(Path.Combine(restoredSource, "empty.bin")).Length == 0,
+                "Empty file was not restored correctly.");
+            Assert((File.GetAttributes(restored) & FileAttributes.Hidden) == 0,
+                "The final restored folder should not retain its hidden staging attribute.");
             Assert(File.Exists(Path.Combine(source, "notes.txt")), "Original source was unexpectedly removed.");
         });
     }
@@ -143,7 +154,7 @@ internal static class Program
 
     private static void RejectUnsafePaths()
     {
-        foreach (string path in new[] { "../outside.txt", "folder/../../outside", "C:/Windows/system.ini", "folder\\file.txt", "CON.txt", "COM1.txt", "LPT9.log", "folder//file.txt" })
+        foreach (string path in new[] { "../outside.txt", "folder/../../outside", "C:/Windows/system.ini", "folder\\file.txt", "CON.txt", "COM1.txt", "LPT9.log", "COM¹.txt", "bad?.txt", "bad*.txt", "folder//file.txt" })
             AssertThrows<InvalidDataException>(() => SafeArchivePath.ValidateRelativePath(path));
         SafeArchivePath.ValidateRelativePath("normal folder/subfolder/document.txt");
     }
