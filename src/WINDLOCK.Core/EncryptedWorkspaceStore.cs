@@ -26,6 +26,7 @@ public sealed class EncryptedWorkspaceStore : IDisposable
     public const int BlockSize = 64 * 1024;
     public const int DataEncryptionKeyLength = 32;
     public const long MaxFileLength = 1L << 40;
+    public const long MaxWorkspaceBytes = 1L << 40;
     public const int MaxEntries = 100_000;
     private const int MaxManifestBytes = 64 * 1024 * 1024;
     private const int TagLength = 16;
@@ -118,6 +119,28 @@ public sealed class EncryptedWorkspaceStore : IDisposable
             store.Dispose();
             throw;
         }
+    }
+
+    public long GetUsedBytes()
+    {
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            return GetUsedBytesNoLock();
+        }
+    }
+
+    private long GetUsedBytesNoLock()
+    {
+        long used = 0;
+        foreach (EntryRecord entry in _entries.Values)
+        {
+            if (entry.IsDirectory) continue;
+            used = checked(used + entry.Length);
+            if (used > MaxWorkspaceBytes)
+                throw new InvalidDataException("Workspace exceeds its 1 TiB capacity limit.");
+        }
+        return used;
     }
 
     public WorkspaceEntrySnapshot GetEntry(string path)
@@ -283,8 +306,10 @@ public sealed class EncryptedWorkspaceStore : IDisposable
             }
             long end = checked(actualOffset + source.Length);
             if (end > MaxFileLength) throw new IOException("Workspace file exceeds the 1 TiB safety limit.");
-
             long oldLength = entry.Length;
+            long totalAfterWrite = checked(GetUsedBytesNoLock() - oldLength + Math.Max(oldLength, end));
+            if (totalAfterWrite > MaxWorkspaceBytes)
+                throw new IOException("Workspace is full. The 1 TiB capacity limit has been reached.");
             if (actualOffset > oldLength)
             {
                 long firstGapBlock = oldLength == 0 ? 0 : ((oldLength - 1) / BlockSize) + 1;
@@ -340,6 +365,9 @@ public sealed class EncryptedWorkspaceStore : IDisposable
             if (newLength == entry.Length) return;
 
             long oldLength = entry.Length;
+            long totalAfterResize = checked(GetUsedBytesNoLock() - oldLength + newLength);
+            if (totalAfterResize > MaxWorkspaceBytes)
+                throw new IOException("Workspace is full. The 1 TiB capacity limit has been reached.");
             if (newLength > oldLength)
             {
                 long firstNewBlock = oldLength == 0 ? 0 : ((oldLength - 1) / BlockSize) + 1;
@@ -621,6 +649,7 @@ public sealed class EncryptedWorkspaceStore : IDisposable
                 throw new InvalidDataException("Workspace root directory is missing.");
             foreach (EntryRecord entry in _entries.Values.Where(e => e.Path.Length > 0))
                 EnsureParentDirectory(entry.Path);
+            _ = GetUsedBytesNoLock();
         }
         catch (CryptographicException ex)
         {
