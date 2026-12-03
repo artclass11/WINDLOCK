@@ -272,7 +272,7 @@ internal sealed class EncryptedWorkspaceFileSystem : FileSystemBase
         {
             FileDescriptor file => file.Handle.GetInfo(),
             DirectoryDescriptor directory => _store.GetEntry(directory.Path),
-            _ => _store.GetEntry((Guid)fileNode)
+            _ => _store.GetEntryById((Guid)fileNode)
         };
         fileInfo = ToNativeInfo(entry);
         return STATUS_SUCCESS;
@@ -371,7 +371,7 @@ internal sealed class EncryptedWorkspaceFileSystem : FileSystemBase
         out string fileName,
         out NativeFileInfo fileInfo)
     {
-        fileName = null;
+        fileName = string.Empty;
         fileInfo = default;
         if (fileDesc is not DirectoryDescriptor directory)
             return false;
