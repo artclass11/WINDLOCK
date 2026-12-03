@@ -14,7 +14,9 @@ internal static class Program
             ("reject truncated vaults before writing plaintext", RejectTruncatedVault),
             ("rotate password without replacing the original vault", ReKeyVault),
             ("reject traversal and Windows device paths", RejectUnsafePaths),
-            ("reject weak passwords", RejectWeakPassword)
+            ("reject weak passwords", RejectWeakPassword),
+            ("wrap and recover a workspace key with an independent passphrase", WorkspaceRecoveryRoundTrip),
+            ("reject incorrect recovery passwords and modified envelopes", WorkspaceRecoveryRejectsTampering)
         ];
 
         int failures = 0;
@@ -203,6 +205,133 @@ internal static class Program
             AssertThrows<ArgumentException>(() => VaultService.CreateVault([source], Path.Combine(root, "weak.wlk"), weakPassword));
             Assert(!File.Exists(Path.Combine(root, "weak.wlk")), "A vault was created with a password below the minimum length.");
         });
+    }
+
+    private static void WorkspaceRecoveryRoundTrip()
+    {
+        Guid workspaceId = Guid.NewGuid();
+        byte[] key = RandomNumberGenerator.GetBytes(WorkspaceKeyEnvelope.DataEncryptionKeyLength);
+        const string recoveryPassword = "correct recovery passphrase 2026";
+
+        try
+        {
+            RecoveryPasswordKeySlot slot = RecoveryPasswordKeyProtector.Wrap(workspaceId, key, recoveryPassword);
+            byte[] recovered = RecoveryPasswordKeyProtector.Unwrap(workspaceId, slot, recoveryPassword);
+            try
+            {
+                Assert(CryptographicOperations.FixedTimeEquals(key, recovered), "Recovery password returned the wrong workspace key.");
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(recovered);
+                CryptographicOperations.ZeroMemory(slot.Salt);
+                CryptographicOperations.ZeroMemory(slot.Nonce);
+                CryptographicOperations.ZeroMemory(slot.WrappedKey);
+            }
+
+            // Build a structurally valid envelope with an opaque TPM ciphertext. This exercises
+            // JSON compatibility and the recovery path without pretending the CI runner has a TPM.
+            RecoveryPasswordKeySlot envelopeSlot = RecoveryPasswordKeyProtector.Wrap(workspaceId, key, recoveryPassword);
+            var envelope = new WorkspaceKeyEnvelope
+            {
+                FormatVersion = WorkspaceKeyEnvelope.CurrentFormatVersion,
+                WorkspaceId = workspaceId.ToString("N"),
+                KeyProtection = "TPM+RecoveryPassword",
+                TpmProvider = TpmKeyProtector.ProviderName,
+                TpmKeyName = TpmKeyProtector.GetKeyName(workspaceId),
+                TpmWrappedKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(256)),
+                RecoveryKdf = "PBKDF2-HMAC-SHA-256",
+                RecoveryIterations = envelopeSlot.Iterations,
+                RecoverySalt = Convert.ToBase64String(envelopeSlot.Salt),
+                RecoveryNonce = Convert.ToBase64String(envelopeSlot.Nonce),
+                RecoveryWrappedKey = Convert.ToBase64String(envelopeSlot.WrappedKey)
+            };
+
+            byte[] json = envelope.ToJson();
+            try
+            {
+                WorkspaceKeyEnvelope parsed = WorkspaceKeyEnvelope.FromJson(json);
+                byte[] fromEnvelope = parsed.UnlockWithRecoveryPassword(recoveryPassword);
+                try
+                {
+                    Assert(CryptographicOperations.FixedTimeEquals(key, fromEnvelope), "Serialized workspace envelope failed recovery.");
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(fromEnvelope);
+                }
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(json);
+                CryptographicOperations.ZeroMemory(envelopeSlot.Salt);
+                CryptographicOperations.ZeroMemory(envelopeSlot.Nonce);
+                CryptographicOperations.ZeroMemory(envelopeSlot.WrappedKey);
+            }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
+        }
+    }
+
+    private static void WorkspaceRecoveryRejectsTampering()
+    {
+        Guid workspaceId = Guid.NewGuid();
+        byte[] key = RandomNumberGenerator.GetBytes(WorkspaceKeyEnvelope.DataEncryptionKeyLength);
+        const string recoveryPassword = "independent recovery password 2026";
+        RecoveryPasswordKeySlot slot = RecoveryPasswordKeyProtector.Wrap(workspaceId, key, recoveryPassword);
+
+        try
+        {
+            AssertThrows<CryptographicException>(() =>
+            {
+                byte[] wrong = RecoveryPasswordKeyProtector.Unwrap(workspaceId, slot, "incorrect recovery password 2026");
+                CryptographicOperations.ZeroMemory(wrong);
+            });
+
+            byte[] tamperedCipher = (byte[])slot.WrappedKey.Clone();
+            tamperedCipher[^1] ^= 0x80;
+            var tampered = new RecoveryPasswordKeySlot(slot.Iterations, slot.Salt, slot.Nonce, tamperedCipher);
+            AssertThrows<CryptographicException>(() =>
+            {
+                byte[] wrong = RecoveryPasswordKeyProtector.Unwrap(workspaceId, tampered, recoveryPassword);
+                CryptographicOperations.ZeroMemory(wrong);
+            });
+
+            AssertThrows<ArgumentException>(() =>
+                RecoveryPasswordKeyProtector.Wrap(workspaceId, key, new string('R', RecoveryPasswordKeyProtector.MinimumPasswordLength - 1)));
+
+            Guid otherWorkspace = Guid.NewGuid();
+            AssertThrows<CryptographicException>(() =>
+            {
+                byte[] wrong = RecoveryPasswordKeyProtector.Unwrap(otherWorkspace, slot, recoveryPassword);
+                CryptographicOperations.ZeroMemory(wrong);
+            });
+
+            var invalidEnvelope = new WorkspaceKeyEnvelope
+            {
+                FormatVersion = WorkspaceKeyEnvelope.CurrentFormatVersion,
+                WorkspaceId = workspaceId.ToString("N"),
+                KeyProtection = "TPM+RecoveryPassword",
+                TpmProvider = TpmKeyProtector.ProviderName,
+                TpmKeyName = TpmKeyProtector.GetKeyName(workspaceId),
+                TpmWrappedKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(256)),
+                RecoveryKdf = "PBKDF2-HMAC-SHA-256",
+                RecoveryIterations = slot.Iterations,
+                RecoverySalt = Convert.ToBase64String(slot.Salt),
+                RecoveryNonce = Convert.ToBase64String(slot.Nonce),
+                RecoveryWrappedKey = Convert.ToBase64String(tamperedCipher)
+            };
+            AssertThrows<CryptographicException>(() => invalidEnvelope.UnlockWithRecoveryPassword(recoveryPassword));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
+            CryptographicOperations.ZeroMemory(slot.Salt);
+            CryptographicOperations.ZeroMemory(slot.Nonce);
+            CryptographicOperations.ZeroMemory(slot.WrappedKey);
+        }
     }
 
     private static void WithTempDirectory(Action<string> action)
