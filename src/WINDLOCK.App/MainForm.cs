@@ -1,4 +1,5 @@
 using Windlock.Core;
+using WINDLOCK.Workspace;
 
 namespace WINDLOCK.App;
 
@@ -10,13 +11,14 @@ internal sealed class MainForm : Form
     private readonly TextBox _newPassword = new() { UseSystemPasswordChar = true, Width = 310, MaxLength = 1024 };
     private readonly Label _status = new() { AutoSize = true, Text = "Ready. Your files stay on this PC." };
     private readonly List<Button> _actionButtons = new();
+    private MountedWorkspace? _mountedWorkspace;
 
     public MainForm()
     {
         Text = "WINDLOCK 0.2.0 — Private File Vault";
         StartPosition = FormStartPosition.CenterScreen;
-        MinimumSize = new Size(760, 620);
-        Size = new Size(900, 700);
+        MinimumSize = new Size(900, 700);
+        Size = new Size(1080, 820);
         Font = new Font("Segoe UI", 10F);
         BackColor = Color.FromArgb(247, 248, 246);
 
@@ -46,7 +48,7 @@ internal sealed class MainForm : Form
         });
         heading.Controls.Add(new Label
         {
-            Text = "A local, password-protected vault for your files and folders.",
+            Text = "Local encrypted vault and TPM-backed workspace for Windows.",
             Font = new Font("Segoe UI", 10F),
             ForeColor = Color.FromArgb(90, 100, 92),
             AutoSize = true,
@@ -122,6 +124,12 @@ internal sealed class MainForm : Form
         actions.Controls.Add(CreateButton("Verify vault", OnVerifyVault, secondary: true));
         actions.Controls.Add(CreateButton("Restore vault", OnRestoreVault, secondary: true));
         actions.Controls.Add(CreateButton("Rotate password → new vault", OnReKeyVault, secondary: true));
+        actions.Controls.Add(CreateButton("Create TPM workspace", OnCreateTpmWorkspace, primary: true));
+        actions.Controls.Add(CreateButton("Mount workspace (TPM)", OnMountWorkspaceWithTpm, secondary: true));
+        actions.Controls.Add(CreateButton("Mount workspace (recovery)", OnMountWorkspaceWithRecovery, secondary: true));
+        actions.Controls.Add(CreateButton("Rebind TPM (recovery)", OnRebindTpm, secondary: true));
+        actions.Controls.Add(CreateButton("Lock / unmount workspace", OnLockWorkspace, secondary: true));
+        actions.Controls.Add(CreateButton("Check TPM readiness", OnCheckTpmReadiness, secondary: true));
         bottom.Controls.Add(actions, 0, 0);
         bottom.Controls.Add(_status, 0, 1);
         bottom.Controls.Add(new Label
@@ -314,6 +322,261 @@ internal sealed class MainForm : Form
                 MessageBoxIcon.Information);
     }
 
+    private async void OnCreateTpmWorkspace(object? sender, EventArgs e)
+    {
+        if (_mountedWorkspace is not null)
+        {
+            MessageBox.Show(this, "Lock the currently mounted workspace before creating another one.", "WINDLOCK", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        string recoveryPassword = _password.Text;
+        string recoveryConfirmation = _confirm.Text;
+        if (recoveryPassword.Length < RecoveryPasswordKeyProtector.MinimumPasswordLength ||
+            !string.Equals(recoveryPassword, recoveryConfirmation, StringComparison.Ordinal))
+        {
+            MessageBox.Show(this, "Enter a recovery passphrase of at least 16 characters and confirm it exactly. Keep it separate from the workspace.", "WINDLOCK", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        using var parent = new FolderBrowserDialog
+        {
+            Description = "Choose the parent folder. WINDLOCK will create a new encrypted workspace folder inside it.",
+            UseDescriptionForTitle = true
+        };
+        if (parent.ShowDialog(this) != DialogResult.OK) return;
+
+        string workspacePath = Path.Combine(parent.SelectedPath,
+            "WINDLOCK-Workspace-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..8]);
+
+        bool success = await RunBusy(report => Task.Run(() =>
+            WorkspaceProvisioner.CreateWithTpm(workspacePath, recoveryPassword)));
+        _password.Clear();
+        _confirm.Clear();
+        _newPassword.Clear();
+
+        if (success)
+        {
+            _status.Text = "Encrypted TPM workspace created.";
+            MessageBox.Show(this,
+                "The encrypted workspace was created and its key was wrapped by the Windows TPM provider." +
+                Environment.NewLine + Environment.NewLine +
+                "Workspace: " + workspacePath + Environment.NewLine + Environment.NewLine +
+                "Keep the recovery passphrase separately. Verify recovery on another device before placing critical files here.",
+                "WINDLOCK — Workspace created",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+        }
+    }
+
+    private async void OnMountWorkspaceWithTpm(object? sender, EventArgs e)
+    {
+        if (_mountedWorkspace is not null)
+        {
+            MessageBox.Show(this, "A workspace is already mounted. Lock it before mounting another.", "WINDLOCK", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        using var folder = new FolderBrowserDialog
+        {
+            Description = "Select the WINDLOCK workspace folder to unlock with this device's TPM.",
+            UseDescriptionForTitle = true,
+            ShowNewFolderButton = false
+        };
+        if (folder.ShowDialog(this) != DialogResult.OK) return;
+
+        string mountPoint;
+        try { mountPoint = FindAvailableDriveLetter(); }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "WINDLOCK", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        MountedWorkspace? mounted = null;
+        bool success = await RunBusy(report => Task.Run(() =>
+        {
+            EncryptedWorkspaceStore store = WorkspaceProvisioner.OpenWithTpm(folder.SelectedPath);
+            try { mounted = new MountedWorkspace(store, mountPoint); }
+            catch { store.Dispose(); throw; }
+        }));
+
+        if (success && mounted is not null)
+        {
+            _mountedWorkspace = mounted;
+            _status.Text = "Encrypted workspace mounted at " + mounted.MountPoint;
+            MessageBox.Show(this,
+                "Your encrypted workspace is mounted at " + mounted.MountPoint +
+                Environment.NewLine + Environment.NewLine +
+                "Files written to this drive are encrypted in the workspace backing store. Use Lock / unmount before removing the workspace disk or backing it up.",
+                "WINDLOCK — Workspace unlocked",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+        }
+    }
+
+    private async void OnMountWorkspaceWithRecovery(object? sender, EventArgs e)
+    {
+        if (_mountedWorkspace is not null)
+        {
+            MessageBox.Show(this, "A workspace is already mounted. Lock it before mounting another.", "WINDLOCK", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        string recoveryPassword = _password.Text;
+        if (recoveryPassword.Length < RecoveryPasswordKeyProtector.MinimumPasswordLength)
+        {
+            MessageBox.Show(this, "Enter the 16-character minimum recovery passphrase first.", "WINDLOCK", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        using var folder = new FolderBrowserDialog
+        {
+            Description = "Select the WINDLOCK workspace folder to unlock using its independent recovery passphrase.",
+            UseDescriptionForTitle = true,
+            ShowNewFolderButton = false
+        };
+        if (folder.ShowDialog(this) != DialogResult.OK) return;
+
+        string mountPoint;
+        try { mountPoint = FindAvailableDriveLetter(); }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "WINDLOCK", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        MountedWorkspace? mounted = null;
+        bool success = await RunBusy(report => Task.Run(() =>
+        {
+            EncryptedWorkspaceStore store = WorkspaceProvisioner.OpenWithRecoveryPassword(folder.SelectedPath, recoveryPassword);
+            try { mounted = new MountedWorkspace(store, mountPoint); }
+            catch { store.Dispose(); throw; }
+        }));
+        _password.Clear();
+        _confirm.Clear();
+        _newPassword.Clear();
+
+        if (success && mounted is not null)
+        {
+            _mountedWorkspace = mounted;
+            _status.Text = "Recovery-unlocked workspace mounted at " + mounted.MountPoint;
+            MessageBox.Show(this,
+                "The workspace was unlocked using its independent recovery passphrase and mounted at " + mounted.MountPoint +
+                Environment.NewLine + Environment.NewLine +
+                "Use this recovery path when the original TPM device is unavailable. Re-enrol a new TPM binding on the replacement device after verifying recovery.",
+                "WINDLOCK — Workspace recovered",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+        }
+    }
+
+    private async void OnRebindTpm(object? sender, EventArgs e)
+    {
+        if (_mountedWorkspace is not null)
+        {
+            MessageBox.Show(this, "Lock the currently mounted workspace before rebinding its TPM key.", "WINDLOCK", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        string recoveryPassword = _password.Text;
+        if (recoveryPassword.Length < RecoveryPasswordKeyProtector.MinimumPasswordLength)
+        {
+            MessageBox.Show(this, "Enter the 16-character minimum recovery passphrase first.", "WINDLOCK", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        using var folder = new FolderBrowserDialog
+        {
+            Description = "Select the recovered WINDLOCK workspace folder on this device.",
+            UseDescriptionForTitle = true,
+            ShowNewFolderButton = false
+        };
+        if (folder.ShowDialog(this) != DialogResult.OK) return;
+
+        bool rebound = false;
+        bool success = await RunBusy(report => Task.Run(() =>
+            rebound = WorkspaceProvisioner.RebindTpmFromRecoveryPassword(folder.SelectedPath, recoveryPassword)));
+        _password.Clear();
+        _confirm.Clear();
+        _newPassword.Clear();
+
+        if (success)
+        {
+            _status.Text = rebound ? "Workspace TPM binding replaced and verified." : "Existing workspace TPM binding verified.";
+            MessageBox.Show(this,
+                rebound
+                    ? "The recovery passphrase was verified, a new TPM key was enrolled on this device, and both TPM and recovery unlock paths passed verification. The existing workspace data and recovery passphrase were preserved."
+                    : "This device already has a working TPM binding for this workspace. Both TPM and recovery unlock paths were verified; no key was changed.",
+                "WINDLOCK — TPM binding verified",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+        }
+    }
+
+    private async void OnLockWorkspace(object? sender, EventArgs e)
+    {
+        if (_mountedWorkspace is null)
+        {
+            MessageBox.Show(this, "No WINDLOCK workspace is currently mounted.", "WINDLOCK", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        MountedWorkspace mounted = _mountedWorkspace;
+        bool success = await RunBusy(report => Task.Run(() => mounted.Dispose()));
+        if (success)
+        {
+            _mountedWorkspace = null;
+            _status.Text = "Workspace unmounted and key material released.";
+            MessageBox.Show(this, "The workspace has been unmounted and its in-memory workspace key has been cleared.", "WINDLOCK — Workspace locked", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        else
+        {
+            _mountedWorkspace = null; // Dispose was attempted; do not keep offering a possibly torn-down mount.
+        }
+    }
+
+    private static string FindAvailableDriveLetter()
+    {
+        var occupied = new HashSet<string>(DriveInfo.GetDrives().Select(d => d.Name[..1]), StringComparer.OrdinalIgnoreCase);
+        for (char letter = 'Z'; letter >= 'D'; letter--)
+        {
+            string candidate = letter.ToString();
+            if (!occupied.Contains(candidate)) return candidate + ":";
+        }
+        throw new IOException("No free drive letter is available. Disconnect an unused drive and try again.");
+    }
+
+    private async void OnCheckTpmReadiness(object? sender, EventArgs e)
+    {
+        SetBusy(true);
+        try
+        {
+            var result = await Task.Run(() =>
+            {
+                bool available = TpmKeyProtector.TryProbe(out string status);
+                return (Available: available, Status: status);
+            });
+
+            _status.Text = result.Status;
+            MessageBox.Show(this,
+                result.Status + Environment.NewLine + Environment.NewLine +
+                "This checks TPM-backed key creation and round-trip access. It does not create or mount a workspace by itself.",
+                result.Available ? "WINDLOCK — TPM ready" : "WINDLOCK — TPM unavailable",
+                MessageBoxButtons.OK,
+                result.Available ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+        }
+        catch (Exception ex)
+        {
+            _status.Text = "TPM readiness check failed.";
+            MessageBox.Show(this, ex.Message, "WINDLOCK — TPM check failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
     private async Task<bool> RunBusy(Func<Action<string>, Task> operation)
     {
         SetBusy(true);
@@ -339,6 +602,30 @@ internal sealed class MainForm : Form
         if (IsDisposed || !IsHandleCreated) return;
         try { BeginInvoke((Action)(() => { if (!IsDisposed) _status.Text = message; })); }
         catch (InvalidOperationException) { }
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (_mountedWorkspace is not null)
+        {
+            try
+            {
+                _mountedWorkspace.Dispose();
+                _mountedWorkspace = null;
+            }
+            catch (Exception ex)
+            {
+                e.Cancel = true;
+                MessageBox.Show(this,
+                    "WINDLOCK could not confirm the workspace was unmounted. Keep the application open and retry Lock / unmount." +
+                    Environment.NewLine + Environment.NewLine + ex.Message,
+                    "WINDLOCK — Unmount required",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+                return;
+            }
+        }
+        base.OnFormClosing(e);
     }
 
     private void SetBusy(bool busy)
