@@ -165,6 +165,11 @@ internal static class Program
             const string newPassword = "rotated stronger password 2026";
             VaultService.CreateVault([source], original, oldPassword);
 
+            string failedOutput = Path.Combine(root, "must-not-exist.wlk");
+            AssertThrows<CryptographicException>(() => VaultService.ReKeyVault(original, "incorrect current password 2026", newPassword, failedOutput));
+            Assert(!File.Exists(failedOutput), "A failed password rotation left a new vault behind.");
+            VaultService.VerifyVault(original, oldPassword);
+
             VaultService.ReKeyVault(original, oldPassword, newPassword, rotated);
             Assert(File.Exists(original), "Password rotation removed the original vault.");
             Assert(File.Exists(rotated), "Password rotation did not create a new vault.");
