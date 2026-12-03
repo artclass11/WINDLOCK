@@ -284,6 +284,20 @@ public sealed class EncryptedWorkspaceStore : IDisposable
             long end = checked(actualOffset + source.Length);
             if (end > MaxFileLength) throw new IOException("Workspace file exceeds the 1 TiB safety limit.");
 
+            long oldLength = entry.Length;
+            if (actualOffset > oldLength)
+            {
+                long firstGapBlock = oldLength == 0 ? 0 : ((oldLength - 1) / BlockSize) + 1;
+                long lastWriteBlock = (end - 1) / BlockSize;
+                byte[] zeroBlock = new byte[BlockSize];
+                try
+                {
+                    for (long index = firstGapBlock; index < lastWriteBlock; index++)
+                        WriteBlock(entry.Id, index, handle.FileKey, zeroBlock);
+                }
+                finally { CryptographicOperations.ZeroMemory(zeroBlock); }
+            }
+
             int copied = 0;
             while (copied < source.Length)
             {
@@ -291,7 +305,9 @@ public sealed class EncryptedWorkspaceStore : IDisposable
                 long blockIndex = absolute / BlockSize;
                 int blockOffset = (int)(absolute % BlockSize);
                 int take = Math.Min(BlockSize - blockOffset, source.Length - copied);
-                byte[] block = ReadBlock(entry.Id, blockIndex, handle.FileKey);
+                byte[] block = blockIndex * BlockSize >= oldLength
+                    ? new byte[BlockSize]
+                    : ReadBlock(entry.Id, blockIndex, handle.FileKey);
                 try
                 {
                     source.Slice(copied, take).CopyTo(block.AsSpan(blockOffset, take));
@@ -323,7 +339,20 @@ public sealed class EncryptedWorkspaceStore : IDisposable
                 throw new ArgumentOutOfRangeException(nameof(newLength));
             if (newLength == entry.Length) return;
 
-            if (newLength < entry.Length)
+            long oldLength = entry.Length;
+            if (newLength > oldLength)
+            {
+                long firstNewBlock = oldLength == 0 ? 0 : ((oldLength - 1) / BlockSize) + 1;
+                long lastNewBlock = (newLength - 1) / BlockSize;
+                byte[] zeroBlock = new byte[BlockSize];
+                try
+                {
+                    for (long index = firstNewBlock; index <= lastNewBlock; index++)
+                        WriteBlock(entry.Id, index, handle.FileKey, zeroBlock);
+                }
+                finally { CryptographicOperations.ZeroMemory(zeroBlock); }
+            }
+            else
             {
                 long lastBlock = newLength == 0 ? -1 : (newLength - 1) / BlockSize;
                 int lastLength = newLength == 0 ? 0 : (int)(newLength % BlockSize);
@@ -724,7 +753,8 @@ public sealed class EncryptedWorkspaceStore : IDisposable
     private byte[] ReadBlock(Guid fileId, long blockIndex, byte[] fileKey)
     {
         string path = GetBlockPath(fileId, blockIndex);
-        if (!File.Exists(path)) return new byte[BlockSize];
+        if (!File.Exists(path))
+            throw new InvalidDataException("An encrypted workspace block is missing.");
 
         var info = new FileInfo(path);
         if (info.Length != BlockRecordLength)
