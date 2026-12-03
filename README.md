@@ -24,6 +24,7 @@ WINDLOCK turns selected files and folders into a password-protected `.wlk` vault
 - A versioned binary format with authenticated chunk sequence numbers, lengths, and a final authenticated end marker.
 - No password storage or password recovery. Losing the password means the vault cannot be recovered.
 - No plaintext archive staging file: data is serialized and encrypted as a stream.
+- Newly created and password-rotated vaults are re-opened and fully authenticated before final publication.
 - Restores use a two-pass flow: full authentication first, then extraction into a hidden staging directory that is renamed into view only after success.
 - Password rotation re-encrypts to a new output file and leaves the original vault unchanged.
 
