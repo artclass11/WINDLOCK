@@ -122,6 +122,7 @@ internal sealed class MainForm : Form
         actions.Controls.Add(CreateButton("Verify vault", OnVerifyVault, secondary: true));
         actions.Controls.Add(CreateButton("Restore vault", OnRestoreVault, secondary: true));
         actions.Controls.Add(CreateButton("Rotate password → new vault", OnReKeyVault, secondary: true));
+        actions.Controls.Add(CreateButton("Check TPM readiness", OnCheckTpmReadiness, secondary: true));
         bottom.Controls.Add(actions, 0, 0);
         bottom.Controls.Add(_status, 0, 1);
         bottom.Controls.Add(new Label
@@ -312,6 +313,36 @@ internal sealed class MainForm : Form
                 "WINDLOCK — Password rotation complete",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
+    }
+
+    private async void OnCheckTpmReadiness(object? sender, EventArgs e)
+    {
+        SetBusy(true);
+        try
+        {
+            var result = await Task.Run(() =>
+            {
+                bool available = TpmKeyProtector.TryProbe(out string status);
+                return (Available: available, Status: status);
+            });
+
+            _status.Text = result.Status;
+            MessageBox.Show(this,
+                result.Status + Environment.NewLine + Environment.NewLine +
+                "This checks TPM-backed key creation and round-trip access. It does not create or mount an encrypted workspace.",
+                result.Available ? "WINDLOCK — TPM ready" : "WINDLOCK — TPM unavailable",
+                MessageBoxButtons.OK,
+                result.Available ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+        }
+        catch (Exception ex)
+        {
+            _status.Text = "TPM readiness check failed.";
+            MessageBox.Show(this, ex.Message, "WINDLOCK — TPM check failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
     }
 
     private async Task<bool> RunBusy(Func<Action<string>, Task> operation)
