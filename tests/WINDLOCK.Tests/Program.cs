@@ -10,6 +10,8 @@ internal static class Program
             ("create, verify and restore a folder vault", RoundTrip),
             ("reject an incorrect password without leaving partial output", WrongPassword),
             ("detect modified encrypted data", DetectTampering),
+            ("reject late corruption before writing plaintext", RejectLateTamperBeforeRestore),
+            ("reject truncated vaults before writing plaintext", RejectTruncatedVault),
             ("reject traversal and Windows device paths", RejectUnsafePaths),
             ("reject weak passwords", RejectWeakPassword)
         ];
@@ -96,9 +98,52 @@ internal static class Program
         });
     }
 
+    private static void RejectLateTamperBeforeRestore()
+    {
+        WithTempDirectory(root =>
+        {
+            string source = Path.Combine(root, "large-secret.bin");
+            File.WriteAllBytes(source, RandomNumberGenerator.GetBytes(1_700_000));
+            string vault = Path.Combine(root, "late-tamper.wlk");
+            const string password = "late corruption test password";
+            VaultService.CreateVault([source], vault, password);
+
+            byte[] bytes = File.ReadAllBytes(vault);
+            bytes[^1] ^= 0x20; // Corrupt the final authenticated end record, after all content chunks.
+            File.WriteAllBytes(vault, bytes);
+
+            string destination = Path.Combine(root, "restore");
+            Directory.CreateDirectory(destination);
+            AssertThrows<CryptographicException>(() => VaultService.RestoreVault(vault, password, destination));
+            Assert(!Directory.EnumerateFileSystemEntries(destination).Any(),
+                "Restore created plaintext output before the entire vault passed authentication.");
+        });
+    }
+
+    private static void RejectTruncatedVault()
+    {
+        WithTempDirectory(root =>
+        {
+            string source = Path.Combine(root, "secret.bin");
+            File.WriteAllBytes(source, RandomNumberGenerator.GetBytes(250_000));
+            string vault = Path.Combine(root, "truncated.wlk");
+            const string password = "truncation test password 2026";
+            VaultService.CreateVault([source], vault, password);
+
+            byte[] bytes = File.ReadAllBytes(vault);
+            File.WriteAllBytes(vault, bytes[..^5]);
+
+            string destination = Path.Combine(root, "restore");
+            Directory.CreateDirectory(destination);
+            AssertThrows<EndOfStreamException>(() => VaultService.RestoreVault(vault, password, destination));
+            Assert(!Directory.EnumerateFileSystemEntries(destination).Any(),
+                "Restore created output from a truncated vault.");
+        });
+    }
+
     private static void RejectUnsafePaths()
     {
-        foreach (string path in new[] { "../outside.txt", "folder/../../outside", "C:/Windows/system.ini", "folder\\file.txt", "CON.txt", "folder//file.txt" })
+        foreach (string path in new[] { "../outside.txt", "folder/../../outside", "C:/Windows/system.ini", "folder\\file.txt", "CON.txt", "COM0.txt", "LPT9.log", "folder//file.txt" })
             AssertThrows<InvalidDataException>(() => SafeArchivePath.ValidateRelativePath(path));
         SafeArchivePath.ValidateRelativePath("normal folder/subfolder/document.txt");
     }
