@@ -47,6 +47,7 @@ internal sealed class EncryptedWorkspaceFileSystem : FileSystemBase
             DirectoryNotFoundException => STATUS_OBJECT_PATH_NOT_FOUND,
             UnauthorizedAccessException => STATUS_ACCESS_DENIED,
             ArgumentException => STATUS_INVALID_PARAMETER,
+            OverflowException => STATUS_INVALID_PARAMETER,
             InvalidDataException => STATUS_DATA_ERROR,
             CryptographicException => STATUS_DATA_ERROR,
             IOException io when io.Message.Contains("not empty", StringComparison.OrdinalIgnoreCase) => STATUS_DIRECTORY_NOT_EMPTY,
@@ -80,7 +81,7 @@ internal sealed class EncryptedWorkspaceFileSystem : FileSystemBase
         _store.Flush();
     }
 
-    public override unsafe int GetVolumeInfo(out NativeVolumeInfo volumeInfo)
+    public override int GetVolumeInfo(out NativeVolumeInfo volumeInfo)
     {
         volumeInfo = default;
         long used = _store.GetUsedBytes();
@@ -244,7 +245,8 @@ internal sealed class EncryptedWorkspaceFileSystem : FileSystemBase
         try
         {
             Marshal.Copy(buffer, bytes, 0, bytes.Length);
-            int written = _store.Write(file.Handle, checked((long)offset), bytes, writeToEndOfFile, constrainedIo);
+            long fileOffset = writeToEndOfFile ? 0 : checked((long)offset);
+            int written = _store.Write(file.Handle, fileOffset, bytes, writeToEndOfFile, constrainedIo);
             bytesTransferred = (uint)written;
             fileInfo = ToNativeInfo(file.Handle.GetInfo());
             return STATUS_SUCCESS;
@@ -426,9 +428,9 @@ internal sealed class EncryptedWorkspaceFileSystem : FileSystemBase
             return STATUS_NOT_A_DIRECTORY;
         }
 
-        string path = directory.Path.Length == 0
+        string path = NormalizePath(directory.Path.Length == 0
             ? fileName
-            : directory.Path + "/" + fileName;
+            : directory.Path + "/" + fileName);
         fileInfo = ToNativeInfo(_store.GetEntry(path));
         return STATUS_SUCCESS;
     }
