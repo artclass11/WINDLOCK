@@ -169,6 +169,7 @@ public static class TpmKeyProtector
         }
     }
 
+    [SupportedOSPlatform("windows")]
     private static void Delete(string keyName)
     {
         if (!CngKey.Exists(keyName, CngProvider.MicrosoftPlatformCryptoProvider)) return;
