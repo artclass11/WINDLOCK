@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -39,6 +40,7 @@ public sealed class WorkspaceKeyEnvelope
     public string RecoveryWrappedKey { get; init; } = "";
 
     /// <summary>Create a TPM + recovery-password envelope for a 256-bit workspace key.</summary>
+    [SupportedOSPlatform("windows")]
     public static WorkspaceKeyEnvelope Create(Guid workspaceId, ReadOnlySpan<byte> dataEncryptionKey, string recoveryPassword)
     {
         if (workspaceId == Guid.Empty) throw new ArgumentException("Workspace ID cannot be empty.", nameof(workspaceId));
@@ -86,6 +88,7 @@ public sealed class WorkspaceKeyEnvelope
     }
 
     /// <summary>Unlock using the TPM on the machine and Windows user profile that created the binding.</summary>
+    [SupportedOSPlatform("windows")]
     public byte[] UnlockWithTpm()
     {
         ValidateEnvelope();
@@ -136,6 +139,7 @@ public sealed class WorkspaceKeyEnvelope
     }
 
     /// <summary>Delete the TPM key binding after the workspace has been safely migrated or retired.</summary>
+    [SupportedOSPlatform("windows")]
     public void DeleteTpmBinding()
     {
         ValidateEnvelope();
