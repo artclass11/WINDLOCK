@@ -1,0 +1,136 @@
+using System.Security.Cryptography;
+using Windlock.Core;
+
+internal static class Program
+{
+    private static int Main()
+    {
+        (string Name, Action Test)[] tests =
+        [
+            ("create, verify and restore a folder vault", RoundTrip),
+            ("reject an incorrect password without leaving partial output", WrongPassword),
+            ("detect modified encrypted data", DetectTampering),
+            ("reject traversal and Windows device paths", RejectUnsafePaths),
+            ("reject weak passwords", RejectWeakPassword)
+        ];
+
+        int failures = 0;
+        foreach ((string name, Action test) in tests)
+        {
+            try
+            {
+                test();
+                Console.WriteLine("PASS  " + name);
+            }
+            catch (Exception ex)
+            {
+                failures++;
+                Console.Error.WriteLine("FAIL  " + name + ": " + ex);
+            }
+        }
+
+        Console.WriteLine($"{tests.Length - failures}/{tests.Length} tests passed.");
+        return failures == 0 ? 0 : 1;
+    }
+
+    private static void RoundTrip()
+    {
+        WithTempDirectory(root =>
+        {
+            string source = Path.Combine(root, "source documents");
+            string nested = Path.Combine(source, "nested");
+            Directory.CreateDirectory(nested);
+            Directory.CreateDirectory(Path.Combine(source, "empty-folder"));
+            byte[] content = RandomNumberGenerator.GetBytes(1_600_123); // Crosses the 1 MiB authenticated-chunk boundary.
+            File.WriteAllBytes(Path.Combine(nested, "private.bin"), content);
+            File.WriteAllText(Path.Combine(source, "notes.txt"), "WINDLOCK round-trip test — privacy stays local.", System.Text.Encoding.UTF8);
+
+            string vault = Path.Combine(root, "sample.wlk");
+            VaultService.CreateVault([source], vault, "correct horse battery staple 2026");
+            Assert(File.Exists(vault), "Vault file was not created.");
+            VaultService.VerifyVault(vault, "correct horse battery staple 2026");
+
+            string restoreParent = Path.Combine(root, "restore");
+            Directory.CreateDirectory(restoreParent);
+            string restored = VaultService.RestoreVault(vault, "correct horse battery staple 2026", restoreParent);
+            string restoredSource = Path.Combine(restored, "source documents");
+            Assert(File.ReadAllBytes(Path.Combine(restoredSource, "nested", "private.bin")).SequenceEqual(content), "Restored binary content differs.");
+            Assert(File.ReadAllText(Path.Combine(restoredSource, "notes.txt")).Contains("privacy stays local", StringComparison.Ordinal), "Restored text content differs.");
+            Assert(Directory.Exists(Path.Combine(restoredSource, "empty-folder")), "Empty directory was not restored.");
+            Assert(File.Exists(Path.Combine(source, "notes.txt")), "Original source was unexpectedly removed.");
+        });
+    }
+
+    private static void WrongPassword()
+    {
+        WithTempDirectory(root =>
+        {
+            string source = Path.Combine(root, "secret.txt");
+            File.WriteAllText(source, "do not lose this");
+            string vault = Path.Combine(root, "wrong-password.wlk");
+            VaultService.CreateVault([source], vault, "a sufficiently long test password");
+            string destination = Path.Combine(root, "restore");
+            Directory.CreateDirectory(destination);
+
+            AssertThrows<CryptographicException>(() => VaultService.RestoreVault(vault, "a different sufficiently long password", destination));
+            Assert(!Directory.EnumerateDirectories(destination).Any(), "A partial restore folder was left behind after authentication failure.");
+        });
+    }
+
+    private static void DetectTampering()
+    {
+        WithTempDirectory(root =>
+        {
+            string source = Path.Combine(root, "data.txt");
+            File.WriteAllText(source, new string('X', 10_000));
+            string vault = Path.Combine(root, "valid.wlk");
+            VaultService.CreateVault([source], vault, "tamper test password is long enough");
+
+            byte[] bytes = File.ReadAllBytes(vault);
+            int cipherOffset = VaultService.HeaderLength + 4 + 5;
+            bytes[cipherOffset] ^= 0x40;
+            string damaged = Path.Combine(root, "damaged.wlk");
+            File.WriteAllBytes(damaged, bytes);
+
+            AssertThrows<CryptographicException>(() => VaultService.VerifyVault(damaged, "tamper test password is long enough"));
+        });
+    }
+
+    private static void RejectUnsafePaths()
+    {
+        foreach (string path in new[] { "../outside.txt", "folder/../../outside", "C:/Windows/system.ini", "folder\\file.txt", "CON.txt", "folder//file.txt" })
+            AssertThrows<InvalidDataException>(() => SafeArchivePath.ValidateRelativePath(path));
+        SafeArchivePath.ValidateRelativePath("normal folder/subfolder/document.txt");
+    }
+
+    private static void RejectWeakPassword()
+    {
+        WithTempDirectory(root =>
+        {
+            string source = Path.Combine(root, "file.txt");
+            File.WriteAllText(source, "x");
+            AssertThrows<ArgumentException>(() => VaultService.CreateVault([source], Path.Combine(root, "weak.wlk"), "short"));
+            Assert(!File.Exists(Path.Combine(root, "weak.wlk")), "A vault was created with a weak password.");
+        });
+    }
+
+    private static void WithTempDirectory(Action<string> action)
+    {
+        string path = Path.Combine(Path.GetTempPath(), "WINDLOCK-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(path);
+        try { action(path); }
+        finally { try { Directory.Delete(path, true); } catch { } }
+    }
+
+    private static void Assert(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException(message);
+    }
+
+    private static void AssertThrows<TException>(Action action) where TException : Exception
+    {
+        try { action(); }
+        catch (TException) { return; }
+        throw new InvalidOperationException($"Expected {typeof(TException).Name}.");
+    }
+}
