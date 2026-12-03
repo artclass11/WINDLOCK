@@ -53,17 +53,39 @@ jobs:
       - name: Publish self-contained Windows ARM64 app
         run: dotnet publish src/WINDLOCK.App/WINDLOCK.App.csproj --configuration Release --runtime win-arm64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true --output artifacts/win-arm64
 
-      - name: Generate x64 checksum manifest
+      - name: Generate x64 checksum and build manifest
         shell: pwsh
         run: |
-          $hash = (Get-FileHash artifacts/win-x64/WINDLOCK.exe -Algorithm SHA256).Hash
+          $exe = "artifacts/win-x64/WINDLOCK.exe"
+          if (!(Test-Path $exe)) { throw "The x64 executable was not produced." }
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
           "$hash  WINDLOCK.exe" | Set-Content artifacts/win-x64/SHA256SUMS.txt -Encoding ascii
+          [ordered]@{
+            product = "WINDLOCK"
+            version = "0.2.0"
+            runtimeIdentifier = "win-x64"
+            sourceCommit = $env:GITHUB_SHA
+            workflowRunId = $env:GITHUB_RUN_ID
+            executableSha256 = $hash
+            builtAtUtc = (Get-Date).ToUniversalTime().ToString("o")
+          } | ConvertTo-Json | Set-Content artifacts/win-x64/BUILD-INFO.json -Encoding utf8
 
-      - name: Generate ARM64 checksum manifest
+      - name: Generate ARM64 checksum and build manifest
         shell: pwsh
         run: |
-          $hash = (Get-FileHash artifacts/win-arm64/WINDLOCK.exe -Algorithm SHA256).Hash
+          $exe = "artifacts/win-arm64/WINDLOCK.exe"
+          if (!(Test-Path $exe)) { throw "The ARM64 executable was not produced." }
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
           "$hash  WINDLOCK.exe" | Set-Content artifacts/win-arm64/SHA256SUMS.txt -Encoding ascii
+          [ordered]@{
+            product = "WINDLOCK"
+            version = "0.2.0"
+            runtimeIdentifier = "win-arm64"
+            sourceCommit = $env:GITHUB_SHA
+            workflowRunId = $env:GITHUB_RUN_ID
+            executableSha256 = $hash
+            builtAtUtc = (Get-Date).ToUniversalTime().ToString("o")
+          } | ConvertTo-Json | Set-Content artifacts/win-arm64/BUILD-INFO.json -Encoding utf8
 
       - name: Upload Windows x64 build
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
