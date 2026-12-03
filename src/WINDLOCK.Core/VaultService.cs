@@ -360,14 +360,21 @@ public static class VaultService
     private static void CopyExactly(Stream input, Stream output, long bytes)
     {
         byte[] buffer = new byte[1024 * 1024];
-        long remaining = bytes;
-        while (remaining > 0)
+        try
         {
-            int wanted = (int)Math.Min(buffer.Length, remaining);
-            int read = input.Read(buffer, 0, wanted);
-            if (read <= 0) throw new EndOfStreamException("The vault or source file ended unexpectedly.");
-            output.Write(buffer, 0, read);
-            remaining -= read;
+            long remaining = bytes;
+            while (remaining > 0)
+            {
+                int wanted = (int)Math.Min(buffer.Length, remaining);
+                int read = input.Read(buffer, 0, wanted);
+                if (read <= 0) throw new EndOfStreamException("The vault or source file ended unexpectedly.");
+                output.Write(buffer, 0, read);
+                remaining -= read;
+            }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(buffer);
         }
     }
 
@@ -675,6 +682,9 @@ internal sealed class VaultDecryptingStream : Stream
 
     private void LoadNextChunk()
     {
+        if (_current.Length > 0) CryptographicOperations.ZeroMemory(_current);
+        _current = Array.Empty<byte>();
+        _position = 0;
         Span<byte> lengthBytes = stackalloc byte[4];
         _source.ReadExactly(lengthBytes);
         int length = BinaryPrimitives.ReadInt32BigEndian(lengthBytes);
