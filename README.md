@@ -8,7 +8,7 @@ Create password-protected file and folder vaults on Windows.
 
 [![Download WINDLOCK for Windows x64](https://img.shields.io/badge/Download-Windows%20x64-1F6FEB?style=for-the-badge)](https://github.com/artclass11/WINDLOCK/releases/download/continuous/WINDLOCK.exe)
 
-**[Windows ARM64](https://github.com/artclass11/WINDLOCK/releases/download/continuous/WINDLOCK-ARM64.exe)** · [Download page](https://artclass11.github.io/WINDLOCK/) · [All releases](https://github.com/artclass11/WINDLOCK/releases)
+**[Windows ARM64](https://github.com/artclass11/WINDLOCK/releases/download/continuous/WINDLOCK-ARM64.exe)** · [All releases](https://github.com/artclass11/WINDLOCK/releases)
 
 </div>
 
